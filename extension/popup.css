@@ -1,0 +1,144 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  color-scheme: dark;
+  margin: 0;
+  width: 380px;
+  background: #141414;
+  color: #f3f1ec;
+  font: 13px "Segoe UI",sans-serif;
+}
+header,
+form,
+.toggle,
+nav,
+button,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+header {
+  padding: 16px;
+  background: #1b1b1b;
+}
+.row div {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.toggle {
+  margin-top: 10px;
+}
+header div,
+.row div,
+form input {
+  flex: 1;
+  min-width: 0;
+}
+b {
+  font-size: 17px;
+}
+small {
+  display: block;
+  color: #aaa;
+  font-size: 11px;
+  margin-top: 2px;
+}
+button {
+  background: #242424;
+  border: 0;
+  color: #edc36f;
+  border-radius: 8px;
+  cursor: pointer;
+  justify-content: center;
+  padding: 8px;
+  font: 600 12px "Segoe UI";
+}
+button:hover {
+  background: #393125;
+}
+button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.gold {
+  background: #eec572;
+  color: #211a0a;
+}
+.gold:hover {
+  background: #f8d992;
+}
+#page {
+  margin: 14px 16px;
+  width: calc(100% - 32px);
+  padding: 11px;
+  font-size: 13px;
+}
+section {
+  padding: 16px;
+  border-bottom: 1px solid #303030;
+  color: #bbb;
+}
+form {
+  margin: 10px 0;
+}
+input {
+  accent-color: #edc36f;
+}
+#code {
+  background: #222;
+  border: 1px solid #454545;
+  padding: 8px;
+  color: white;
+  border-radius: 6px;
+}
+nav {
+  padding: 0 16px 10px;
+  gap: 5px;
+}
+nav button {
+  flex: 1;
+  color: #bbb;
+  background: transparent;
+}
+nav .on {
+  color: #eec572;
+  background: #362d1e;
+}
+.row {
+  padding: 11px 16px;
+  gap: 12px;
+  border-top: 1px solid #2b2b2b;
+}
+.row svg {
+  color: #dfb766;
+}
+.row small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#entries {
+  max-height: 280px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+p {
+  margin: 16px;
+  color: #bbb;
+  line-height: 1.6;
+}
+footer {
+  padding: 12px 16px;
+  background: #1c1c1c;
+  color: #bbb;
+  font-size: 12px;
+}
+footer.warn {
+  color: #f4ae8b;
+}
+footer.ok {
+  color: #ecc779;
+}

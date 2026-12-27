@@ -1,0 +1,187 @@
+importScripts("detect.js");
+const base = "http://127.0.0.1:47821";
+const pending = new Map();
+const storage = chrome.storage.session;
+const key = (id) => "tab-" + id;
+async function list(id) {
+  return (await storage.get(key(id)))[key(id)] || [];
+}
+function change(id, fn) {
+  const next = (pending.get(id) || Promise.resolve()).then(fn).catch(() => {});
+  pending.set(id, next);
+  next.finally(() => {
+    if (pending.get(id) === next) pending.delete(id);
+  });
+}
+function clearTab(id) {
+  change(id, async () => {
+    await storage.remove(key(id));
+    await chrome.action.setBadgeText({ tabId: id, text: "" });
+  });
+}
+chrome.tabs.onRemoved.addListener(clearTab);
+chrome.tabs.onUpdated.addListener((id, update) => {
+  if (update.url || update.status === "loading") clearTab(id);
+});
+chrome.webRequest.onHeadersReceived.addListener((d) => {
+  if (d.tabId < 0 || d.statusCode < 200 || d.statusCode >= 300 || d.method !== "GET") return;
+  const header = (name) => d.responseHeaders?.find((h) => h.name.toLowerCase() === name)?.value || "";
+  const mime = header("content-type").split(";")[0].trim().toLowerCase();
+  const filename = dispositionFilename(header("content-disposition"));
+  const kind = classify(d.url, mime) ||
+    (filename && classify("https://file.invalid/" + encodeURIComponent(filename)));
+  if (!kind) return;
+  const size = Number(header("content-range").split("/")[1] || header("content-length")) || 0;
+  if (kind === "Ảnh" && size < 30000) return;
+  const entry = item(d.url, kind, size, filename, mime);
+  if (!entry || entry.url.length > 4096) return;
+  change(d.tabId, async () => {
+    let entries = await list(d.tabId);
+    const prior = entries.find((e) => e.url === entry.url);
+    if (prior && (!entry.filename || prior.filename === entry.filename) && prior.size >= entry.size) return;
+    if (prior) {
+      if (!entry.filename && prior.filename) entry.name = entry.filename = prior.filename;
+      entry.size = Math.max(entry.size, prior.size);
+      entries = entries.filter((e) => e !== prior);
+    }
+    entries.unshift(entry);
+    entries = entries.filter((e, i, a) =>
+      e.kind !== "Ảnh" || a.slice(0, i).filter((x) => x.kind === "Ảnh").length < 32
+    ).slice(0, 65);
+    await storage.set({ [key(d.tabId)]: entries });
+    const count = entries.filter((e) => e.kind !== "Ảnh").length;
+    await chrome.action.setBadgeText({ tabId: d.tabId, text: count ? String(count) : "" });
+  });
+}, {
+  urls: ["http://*/*", "https://*/*"],
+  types: ["media", "xmlhttprequest", "image", "other", "main_frame"],
+}, ["responseHeaders"]);
+async function send(entry, token) {
+  try {
+    token = token || (await chrome.storage.local.get("token")).token;
+    if (!token) return { ok: false, message: "Mở tiện ích để ghép nối SuDM" };
+    const headers = { "X-SuDM-Token": token };
+    const opts = {
+      headers,
+      signal: AbortSignal.timeout(4500),
+      redirect: "error",
+      credentials: "omit",
+      cache: "no-store",
+    };
+    if (entry) {
+      if (!webUrl(entry.url)) return { ok: false, message: "Liên kết không hợp lệ" };
+      headers["Content-Type"] = "application/json";
+      opts.method = "POST";
+      opts.body = JSON.stringify({
+        url: entry.url,
+        mode: entry.mode,
+        filename: entry.filename,
+        mime: entry.mime,
+      });
+    }
+    const response = await fetch(base + (entry ? "/prompt" : "/status"), opts);
+    return {
+      ok: entry ? response.status === 202 : response.ok,
+      message: (await response.text()).slice(0, 120),
+    };
+  } catch {
+    return { ok: false, message: "Hãy mở Su Download Manager trên máy tính" };
+  }
+}
+async function takeOver(download) {
+  const url = webUrl(download.finalUrl || download.url)?.href;
+  if (
+    !url || download.incognito || download.byExtensionId || download.paused ||
+    download.state !== "in_progress" || (download.danger && download.danger !== "safe")
+  ) return;
+  const { token, intercept } = await chrome.storage.local.get(["token", "intercept"]);
+  if (!token || intercept === false) return;
+  const name = leaf(download.filename);
+  const entry = item(url, classify(url, download.mime), download.totalBytes, name, download.mime);
+  {
+    // DownloadItem has no tabId. Only enrich existing exact URL matches.
+    const cache = await storage.get(null);
+    for (const [k, entries] of Object.entries(cache)) {
+      if (!k.startsWith("tab-") || !Array.isArray(entries) || !entries.some((e) => e.url === url)) continue;
+      const stored = entries.find((e) => e.url === url);
+      if (stored.filename) {
+        entry.filename = stored.filename;
+        entry.name = stored.filename;
+      }
+      if (!name || stored.filename) continue;
+      const id = Number(k.slice(4));
+      change(id, async () => {
+        const items = await list(id);
+        const match = items.find((e) => e.url === url);
+        if (match && !match.filename) {
+          match.name = match.filename = name;
+          await storage.set({ [k]: items });
+        }
+      });
+    }
+  }
+  const result = await send(entry, token);
+  if (result.ok) {
+    await chrome.downloads.cancel(download.id);
+    // Limit cleanup to this interrupted placeholder. Never remove a file or a completed record.
+    await chrome.downloads.erase({ id: download.id, state: "interrupted" });
+  }
+}
+// Hold filename selection while the local app acknowledges the pre-filled dialog.
+// Always release Chrome on missing pairing, offline app or unsupported download.
+chrome.downloads.onDeterminingFilename.addListener((download, suggest) => {
+  takeOver(download).catch(() => {}).finally(() => suggest());
+  return true;
+});
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (sender.id !== chrome.runtime.id) return;
+  if (msg.action === "frameHover" || msg.action === "frameLeave") {
+    if (!(sender.frameId > 0) || sender.tab?.id == null) return;
+    // Only the main document in this tab can host a button outside an embedded player.
+    chrome.tabs.sendMessage(sender.tab.id, { ...msg, originFrame: sender.frameId }, { frameId: 0 })
+      .then(respond, () => respond(false));
+    return true;
+  }
+  if (msg.action === "list") {
+    list(sender.tab?.id ?? msg.tabId).then(respond);
+    return true;
+  }
+  if (msg.action === "send" || msg.action === "check") {
+    (async () => {
+      let entry = msg.action === "send" ? msg.entry : null;
+      if (entry && sender.tab && !entry.filename && entry.kind !== "Trang") {
+        const cached = (await list(sender.tab.id)).find((e) => e.url === entry.url);
+        if (cached) entry = { ...entry, filename: cached.filename, mime: cached.mime };
+      }
+      return send(entry, msg.token);
+    })().then(respond);
+    return true;
+  }
+});
+chrome.runtime.onInstalled.addListener(() => {
+  // Existing tabs don't rerun declarative content scripts after an extension update.
+  chrome.tabs.query({ url: ["http://*/*", "https://*/*"] }).then((tabs) => {
+    for (const tab of tabs) {
+      if (tab.discarded || tab.incognito || !tab.id) continue;
+      chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        files: ["detect.js", "overlay.js"],
+      }).catch(() => {});
+    }
+  });
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: "sudm",
+      title: "Tải bằng SuDM",
+      contexts: ["video", "audio", "image", "link"],
+    });
+  });
+  chrome.action.setBadgeBackgroundColor({ color: "#8b610e" });
+});
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== "sudm") return;
+  const url = webUrl(info.srcUrl)?.href || info.linkUrl || info.pageUrl;
+  const result = await send(item(url, social(url) || url === info.pageUrl ? "Trang" : classify(url)));
+  await chrome.action.setBadgeText({ tabId: tab.id, text: result.ok ? "✓" : "!" });
+  await chrome.action.setTitle({ tabId: tab.id, title: result.message });
+});

@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "Su Download Manager",
+  "short_name": "SuDM",
+  "version": "0.2.7",
+  "description": "Nhận diện video, luồng phát, ảnh và âm thanh. Gửi liên kết bạn chọn đến SuDM trên máy tính.",
+  "permissions": [
+    "storage",
+    "scripting",
+    "downloads",
+    "webRequest",
+    "activeTab",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "icons": {
+    "16": "su16.png",
+    "32": "su32.png",
+    "48": "su48.png",
+    "128": "su128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "SuDM · Media trên trang"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "all_frames": true,
+      "run_at": "document_start",
+      "match_about_blank": true,
+      "js": [
+        "detect.js",
+        "overlay.js"
+      ]
+    }
+  ]
+}

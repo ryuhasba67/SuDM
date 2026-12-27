@@ -1,0 +1,664 @@
+(() => {
+  if (window.__sudmOverlayInstalled) return;
+  let current, hideTimer, locked = false, enabled = true;
+  let remote, relay, ticket = 0, overHost = false;
+  const isPicture = (el) => el && !["video", "audio"].includes(el.localName);
+  const dialogSelector = 'dialog[open],[role="dialog"],[aria-modal="true"]';
+  const postSelector = 'article,[role="article"]';
+  function source(el) {
+    if (!el) return;
+    if (el.localName === "image") {
+      const href = el.href?.baseVal || el.getAttribute("href") || el.getAttribute("xlink:href");
+      if (href) {
+        try {
+          return new URL(href, document.baseURI).href;
+        } catch {
+          return;
+        }
+      }
+    }
+    if (["img", "video", "audio", "source"].includes(el.localName)) {
+      for (const url of [el.currentSrc, el.src, el.dataset?.src, el.dataset?.original]) {
+        if (webUrl(url)) return url;
+      }
+      if (!isPicture(el)) return el.querySelector("source[src]")?.src;
+      return;
+    }
+    return getComputedStyle(el).backgroundImage?.match(/url\(["']?(https?:\/\/[^"']+?)["']?\)/i)?.[1];
+  }
+  const host = document.createElement("div");
+  host.setAttribute("data-sudm-hover", "1");
+  host.style.cssText =
+    "all:initial!important;position:fixed!important;inset:auto!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;overflow:visible!important;width:max-content!important;height:max-content!important;z-index:2147483647!important;pointer-events:auto!important;visibility:visible!important;opacity:1!important;display:none!important;";
+  const root = host.attachShadow({ mode: "closed" });
+  // Construct nodes without an HTML injection sink, even on Trusted Types pages.
+  const make = (tag, parent, id) => {
+    const el = document.createElement(tag);
+    if (id) el.id = id;
+    parent.append(el);
+    return el;
+  };
+  const css = make("style", root);
+  css.textContent = `
+    *{box-sizing:border-box;font:600 12px/1.4 "Segoe UI",sans-serif;color:#f2f2f2}
+    [hidden]{display:none!important}
+    .bar,section,#status{background:#191919;border:1px solid #625234;border-radius:10px;box-shadow:0 4px 16px #0006}
+    .bar{display:flex;width:max-content;overflow:hidden}
+    button{display:flex;align-items:center;justify-content:center;background:none;border:0;padding:0;cursor:pointer}
+    button:hover,.choice:hover,#more[aria-expanded=true]{background:#42351f}
+    button:focus-visible,input:focus-visible{outline:2px solid #ffcf66;outline-offset:-2px}
+    #go,#more{color:#ffcf66;height:30px;width:33px}
+    #go svg,#go path{color:inherit}
+    #more{width:21px;border-left:1px solid #ffffff24}
+    #more::before{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)}
+    #more[aria-expanded=true]::before{transform:translateY(1px) rotate(225deg)}
+    section,#status{position:absolute;width:264px;max-width:calc(100vw - 8px);padding:5px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;color-scheme:dark}
+    #status{padding:9px 12px;width:max-content;max-width:min(264px,100vw - 8px);overflow-wrap:anywhere}
+    .choice{display:flex;align-items:center;border-radius:6px;padding:0 8px;gap:8px}
+    .choice input{margin:0;accent-color:#ffd16a;cursor:pointer;width:15px;height:15px;flex:none}
+    .choice button{flex:1;min-width:0;display:block;text-align:left;padding:7px 0;background:none}
+    .choice span,.choice small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    .choice small{font-size:11px;font-weight:400;color:#bdbdbd}
+    .choice[aria-current=true] span{color:#ffcf66}
+    #batch{position:sticky;bottom:0;width:100%;border-radius:6px;padding:8px;background:#ffd16a;color:#201a0c}
+    #batch:disabled{background:#303030;color:#aaa;cursor:default}
+  `;
+  const bar = make("div", root);
+  bar.className = "bar";
+  const go = make("button", bar, "go");
+  go.type = "button";
+  go.title = "Tải bằng SuDM";
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  for (
+    const [key, val] of Object.entries({
+      width: 16,
+      height: 16,
+      viewBox: "0 0 24 24",
+      stroke: "currentColor",
+      fill: "none",
+      "stroke-width": 2.5,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    })
+  ) svg.setAttribute(key, val);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4");
+  svg.append(path);
+  go.append(svg);
+  go.setAttribute("aria-label", go.title);
+  const more = make("button", bar, "more");
+  more.type = "button";
+  more.title = "Chọn thêm tệp và nguồn tải";
+  more.setAttribute("aria-label", more.title);
+  const menu = make("section", root);
+  const feedback = make("div", root, "status");
+  feedback.setAttribute("role", "status");
+  feedback.hidden = true;
+  let menuRequest = 0;
+  function closeMenu() {
+    menuRequest++;
+    menu.hidden = true;
+    more.setAttribute("aria-expanded", "false");
+  }
+  closeMenu();
+  const topLayer = typeof host.showPopover === "function";
+  if (topLayer) host.setAttribute("popover", "manual");
+  function show(on) {
+    if (!on && topLayer && host.matches(":popover-open")) host.hidePopover();
+    host.style.setProperty("display", on ? "block" : "none", "important");
+    if (on && topLayer && !host.matches(":popover-open")) {
+      try {
+        host.showPopover();
+      } catch { /* fixed positioning remains available */ }
+    }
+  }
+  function hide() {
+    clearTimeout(hideTimer);
+    hideTimer = 0;
+    remote = null;
+    overHost = false;
+    current = null;
+    placement = null;
+    show(false);
+    closeMenu();
+    feedback.hidden = true;
+  }
+  const clamp = (n, limit) => Math.max(4, Math.min(limit - 4, n));
+  const controls =
+    'a[href],button,input,textarea,select,[role="button"],[role="search"],[role="searchbox"],[contenteditable="true"],#logo,yt-searchbox,ytd-searchbox,video,audio,img,image,[role="img"],[style*="background-image"],iframe,frame';
+  function clearSpace(x, y, w, h, dialog) {
+    // Pointer-transparent neighbours in a gallery can be absent from elementsFromPoint.
+    for (const el of visible) {
+      if (el === current || !el.isConnected) continue;
+      const raw = el.getBoundingClientRect();
+      if (x >= raw.right || x + w <= raw.left || y >= raw.bottom || y + h <= raw.top) continue;
+      const r = visibleRect(el, raw);
+      if (x < r.right && x + w > r.left && y < r.bottom && y + h > r.top &&
+        el.closest(dialogSelector) === dialog) return false;
+    }
+    // Check the page underneath the popover, including sticky site navigation.
+    for (const dy of [3, h / 2, h - 3]) {
+      for (const dx of [3, w * 0.25, w * 0.5, w * 0.75, w - 3]) {
+        for (const el of document.elementsFromPoint(x + dx, y + dy)) {
+          if (el === host) continue;
+          if (el.closest(dialogSelector) !== dialog) break;
+          if (el.closest(controls)) return false;
+        }
+      }
+    }
+    return true;
+  }
+  // Use the same clipped area for hit testing and positioning, including cropped gallery tiles.
+  function visibleRect(el, r = el.getBoundingClientRect()) {
+    let left = Math.max(0, r.left), right = Math.min(innerWidth, r.right);
+    let top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
+    for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(parent);
+      const cropX = overflowX && overflowX !== "visible";
+      const cropY = overflowY && overflowY !== "visible";
+      if (!cropX && !cropY) continue;
+      const clip = parent.getBoundingClientRect();
+      if (cropX) {
+        left = Math.max(left, clip.left);
+        right = Math.min(right, clip.right);
+      }
+      if (cropY) {
+        top = Math.max(top, clip.top);
+        bottom = Math.min(bottom, clip.bottom);
+      }
+    }
+    return { left, right, top, bottom };
+  }
+  const gap = 3;
+  function position(r, w, h) {
+    const dialog = current.closest(dialogSelector);
+    const right = clamp(r.right - w, innerWidth - w);
+    const left = clamp(r.left, innerWidth - w);
+    const top = clamp(r.top, innerHeight - h);
+    const bottom = clamp(r.bottom - h, innerHeight - h);
+    const above = r.top - h - gap, below = r.bottom + gap;
+    const after = r.right + gap, before = r.left - w - gap;
+    // Only corners are eligible. Keep the bar adjacent to the visible portion of this tile.
+    const corners = [
+      [right, above], [left, above],
+      [after, top], [before, top],
+      [right, below], [left, below],
+      [after, bottom], [before, bottom],
+    ];
+    for (const [x, y] of corners) {
+      if (x < 4 || x + w > innerWidth - 4 || y < 4 || y + h > innerHeight - 4) continue;
+      if (clearSpace(x, y, w, h, dialog)) return { x, y, outside: true };
+    }
+    return {
+      x: clamp(Math.max(r.left, r.right - w - 6), innerWidth - w),
+      y: clamp(Math.min(r.top + 6, r.bottom - h), innerHeight - h),
+      outside: false,
+    };
+  }
+  let placement;
+  function place() {
+    if (!current?.isConnected) return hide();
+    const r = visibleRect(current);
+    if (r.right - r.left < 24 || r.bottom - r.top < 20) return hide();
+    const key = [r.left, r.top, r.right, r.bottom, innerWidth, innerHeight].join("|");
+    const h = bar.offsetHeight || 32;
+    const w = bar.offsetWidth || 56;
+    if (placement?.el !== current || placement.key !== key) {
+      const pos = position(r, w, h);
+      placement = { el: current, key, w, h, rect: r, ...pos };
+      host.style.setProperty("left", pos.x + "px", "important");
+      host.style.setProperty("top", pos.y + "px", "important");
+    }
+    const panel = menu.hidden ? feedback : menu;
+    if (panel.hidden) return;
+    const { x, y } = placement;
+    const above = y - 8, below = innerHeight - y - h - 8;
+    const up = (y + h <= r.top && above >= 130) || (below < 230 && above > below);
+    panel.style.top = up ? "auto" : "calc(100% + 4px)";
+    panel.style.bottom = up ? "calc(100% + 4px)" : "auto";
+    const width = panel.offsetWidth || 264;
+    panel.style.left = (clamp(x + w - width, innerWidth - width) - x) + "px";
+    panel.style.maxHeight = Math.min(290, up ? above : below) + "px";
+  }
+
+  function page(el = current) {
+    if (remote && el === current) return remote.page;
+    const link = el?.closest("a[href]")?.href;
+    if (social(link)) return item(link, "Trang");
+    const post = el?.closest(postSelector);
+    if (post && el?.localName === "video" && post.querySelectorAll("video").length === 1) {
+      const links = [...post.querySelectorAll("a[href]")].map((a) => a.href).filter(social);
+      if (new Set(links).size === 1) return item(links[0], "Trang");
+    }
+    return item(location.href, "Trang");
+  }
+  function primary(el = current) {
+    if (remote && el === current) return remote.primary;
+    const src = source(el);
+    if (isPicture(el)) return item(src, "Ảnh");
+    if (el?.localName === "video" && (social(el.closest("a[href]")?.href) ||
+      (social(location.href) && document.querySelectorAll("video").length === 1))) {
+      return page(el);
+    }
+    return item(src, classify(src) || (el?.tagName === "AUDIO" ? "Âm thanh" : "Video")) || page(el);
+  }
+  async function download(entries) {
+    if (locked || !entries.length || entries.some((entry) => !entry)) return;
+    locked = true;
+    closeMenu();
+    clearTimeout(hideTimer);
+    feedback.hidden = false;
+    feedback.textContent = "Đang gửi…";
+    place();
+    let sent = 0, error = "";
+    try {
+      for (const entry of entries) {
+        const result = await chrome.runtime.sendMessage({ action: "send", entry });
+        if (!result.ok) {
+          error = result.message || "Không thể gửi đến SuDM";
+          break;
+        }
+        sent++;
+      }
+    } catch {
+      error = "Tải lại trang để kết nối";
+    }
+    const progress = entries.length > 1 ? "Đã gửi " + sent + "/" + entries.length + " tệp" : "";
+    feedback.textContent = error ? [progress, error].filter(Boolean).join(" · ") : progress || "Đã gửi SuDM";
+    place();
+    setTimeout(() => {
+      locked = false;
+      hide();
+    }, error ? 3200 : 950);
+  }
+  go.onclick = (e) => {
+    if (e.isTrusted && current?.isConnected) download([primary()]);
+  };
+  function options(entries) {
+    const picture = !remote && isPicture(current);
+    const active = primary();
+    const network = new Map(entries.map((entry) => [entry.url, entry]));
+    const choices = new Map();
+    function add(entry, el) {
+      if (!entry || choices.has(entry.url)) return;
+      const cached = network.get(entry.url);
+      const width = el?.naturalWidth || el?.videoWidth;
+      const height = el?.naturalHeight || el?.videoHeight;
+      const dimensions = width && height ? width + " × " + height : "";
+      const meta = [
+        entry.url === active?.url ? "Đang trỏ" : "",
+        dimensions,
+        mediaSize(cached?.size),
+        entry.name.match(/\.([a-z0-9]{2,5})$/i)?.[1].toUpperCase(),
+      ].filter(Boolean);
+      choices.set(entry.url, { entry, filename: cached?.filename || entry.filename, meta });
+    }
+    if (!picture) add(active, current);
+    if (!remote) {
+      const post = current.closest(postSelector);
+      const dialog = current.closest(dialogSelector);
+      const elements = post ? post.querySelectorAll(selector) : visible;
+      const nearby = [];
+      for (const el of elements) {
+        if (el === current || picture !== isPicture(el)) continue;
+        if (el.closest(postSelector) !== post || el.closest(dialogSelector) !== dialog) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 48 || r.height < (el.localName === "audio" ? 1 : 48)) continue;
+        if (getComputedStyle(el).visibility === "hidden" || !webUrl(source(el))) continue;
+        nearby.push({ el, r });
+      }
+      nearby.push({ el: current, r: current.getBoundingClientRect() });
+      nearby.sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
+      for (const { el } of nearby) {
+        add(el === current ? active : item(source(el), picture ? "Ảnh" : classify(source(el))), el);
+      }
+    }
+    if (!picture) {
+      add(remote ? remote.direct : item(source(current)), current);
+      if (remote || current.localName === "video") add(page());
+      // The worker stores the most recently detected URL first.
+      for (const entry of [...entries].reverse()) {
+        if (entry.kind !== "Ảnh") add(entry);
+      }
+    }
+    return [...choices.values()];
+  }
+  function renderMenu(choices) {
+    menu.replaceChildren();
+    const counts = new Map();
+    const selected = new Set();
+    const batch = document.createElement("button");
+    batch.id = "batch";
+    batch.type = "button";
+    function updateBatch() {
+      batch.disabled = !selected.size;
+      batch.textContent = selected.size ? "Tải " + selected.size + " tệp đã chọn" : "Chọn nhiều tệp";
+    }
+    for (const { entry, filename, meta } of choices) {
+      const number = (counts.get(entry.kind) || 0) + 1;
+      counts.set(entry.kind, number);
+      const name = mediaLabel({ ...entry, filename }, number);
+      const row = make("div", menu);
+      row.className = "choice";
+      if (meta[0] === "Đang trỏ") row.setAttribute("aria-current", "true");
+      if (choices.length > 1) {
+        const check = make("input", row);
+        check.type = "checkbox";
+        check.setAttribute("aria-label", "Chọn " + name);
+        check.onchange = () => {
+          if (check.checked) selected.add(entry);
+          else selected.delete(entry);
+          updateBatch();
+        };
+      }
+      const button = make("button", row);
+      button.type = "button";
+      make("span", button).textContent = name;
+      if (meta.length) make("small", button).textContent = meta.join(" · ");
+      button.title = filename || entry.name;
+      button.onclick = (event) => {
+        if (event.isTrusted) download([entry]);
+      };
+    }
+    if (choices.length > 1) {
+      updateBatch();
+      batch.onclick = (event) => {
+        if (event.isTrusted) download([...selected]);
+      };
+      menu.append(batch);
+    }
+    menu.scrollTop = 0;
+    place();
+  }
+  more.onclick = async (e) => {
+    if (!e.isTrusted || locked || !current) return;
+    if (!menu.hidden) return closeMenu();
+    const request = ++menuRequest;
+    menu.textContent = "Đang tìm nguồn…";
+    menu.hidden = false;
+    more.setAttribute("aria-expanded", "true");
+    place();
+    let entries;
+    try {
+      entries = await chrome.runtime.sendMessage({ action: "list" });
+    } catch { /* Direct sources are still available. */ }
+    if (request !== menuRequest || !current?.isConnected) return;
+    renderMenu(options(entries || []));
+  };
+  window.addEventListener("pointerdown", (event) => {
+    if (current && !locked && !event.composedPath().includes(host)) reset();
+  }, true);
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !menu.hidden) closeMenu();
+  }, true);
+  const selector = 'video,audio,img,image,[role="img"],[style*="background-image"]';
+  const visible = new Set();
+  // Under a separate overlay the image may not be part of the hit-test tree at all.
+  // Keep a small set of media currently in the viewport rather than walking a feed per frame.
+  if (typeof IntersectionObserver === "function") {
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+    });
+    const watch = (node) => {
+      if (node.nodeType !== 1) return;
+      if (node.matches(selector)) observer.observe(node);
+      for (const el of node.querySelectorAll(selector)) observer.observe(el);
+    };
+    if (document.documentElement) watch(document.documentElement);
+    new MutationObserver((records) => {
+      if (current && !current.isConnected) hide();
+      for (const record of records) {
+        for (const node of record.addedNodes) watch(node);
+        for (const node of record.removedNodes) {
+          if (node.nodeType !== 1 || node.isConnected) continue;
+          observer.unobserve(node);
+          visible.delete(node);
+          for (const child of node.querySelectorAll(selector)) {
+            observer.unobserve(child);
+            visible.delete(child);
+          }
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+  }
+  function mediaAt(x, y, path = []) {
+    const stack = [
+      ...new Set([...path.filter((el) => el?.nodeType === 1), ...document.elementsFromPoint(x, y)]),
+    ];
+    const top = stack.find((el) => el !== host && el.isConnected);
+    if (!top || top.closest('textarea,input,[contenteditable="true"],[role="textbox"]')) return;
+    const dialog = top.closest(dialogSelector);
+    const post = top.closest(postSelector);
+    const checked = new Set();
+    function hit(el) {
+      if (!el || checked.has(el) || !el.isConnected) return false;
+      checked.add(el);
+      const r = el.getBoundingClientRect();
+      if (r.left > x || r.right < x || r.top > y || r.bottom < y || r.width <= 0 || r.height <= 0) {
+        return false;
+      }
+      // elementsFromPoint also returns the feed underneath Facebook's comment dialog.
+      if (el.closest(dialogSelector) !== dialog || el.closest(postSelector) !== post) return false;
+      if (el.closest("[inert]")) return false;
+      if (!path.includes(el) && el.closest('[aria-hidden="true"]') !== top.closest('[aria-hidden="true"]')) return false;
+      const style = getComputedStyle(el);
+      if (style.visibility === "hidden" || style.opacity === "0") return false;
+      const player = el.localName === "video" || el.localName === "audio";
+      if (!player && (r.width < 48 || r.height < 48 || !webUrl(source(el)))) return false;
+      const clip = visibleRect(el, r);
+      return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
+    }
+    for (const el of stack) {
+      if (["video", "audio", "img", "image"].includes(el.localName) && hit(el)) return el;
+    }
+    for (const el of stack.slice(0, 10)) {
+      if (el === document.body || el === document.documentElement || el === host) break;
+      if (el.matches('[role="feed"],main,[role="main"]')) break;
+      if (hit(el)) return el;
+      if (el.childElementCount > 40) break;
+      for (const child of el.querySelectorAll(selector)) {
+        if (hit(child)) return child;
+        if (checked.size >= 48) break;
+      }
+      if (checked.size >= 48) break;
+    }
+    let nearest, area = Infinity;
+    for (const el of visible) {
+      if (!hit(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height < area) {
+        nearest = el;
+        area = r.width * r.height;
+      }
+    }
+    return nearest;
+  }
+  let frame = 0, pointer;
+  function deferHide(delay = 700) {
+    if (current && menu.hidden && !hideTimer && !overHost && !locked) {
+      hideTimer = setTimeout(hide, delay);
+    }
+  }
+  function display(el, info = null) {
+    clearTimeout(hideTimer);
+    hideTimer = 0;
+    if (el !== current || remote !== info) {
+      current = el;
+      remote = info;
+      overHost = false;
+      closeMenu();
+    }
+    const container = document.fullscreenElement || el.closest("dialog[open]") || document.documentElement;
+    if (!container) return;
+    if (host.parentNode !== container) container.append(host);
+    show(true);
+    place();
+  }
+  // WindowProxy identity and frame indices work across origins without reading another site's DOM.
+  function outerFrameIndex() {
+    try {
+      let child = window;
+      while (child.parent !== window.top) {
+        if (!child.parent || child.parent === child) return -1;
+        child = child.parent;
+      }
+      for (let i = 0; i < window.top.length; i++) {
+        if (window.top[i] === child) return i;
+      }
+    } catch { /* detached frame */ }
+    return -1;
+  }
+  function stopRelay() {
+    const old = relay;
+    relay = null;
+    if (old && !old.local) {
+      chrome.runtime.sendMessage({ action: "frameLeave", ticket: old.ticket }).catch(() => {});
+    }
+  }
+  function forward(el) {
+    if (
+      el?.localName !== "video" || window === window.top || document.fullscreenElement ||
+      el.getBoundingClientRect().top >= 44
+    ) return false;
+    const src = el.currentSrc || el.src;
+    if (relay?.el === el && relay.src === src) return !relay.local;
+    stopRelay();
+    const index = outerFrameIndex();
+    if (index < 0) return false;
+    if (current) hide();
+    const request = relay = { el, src, ticket: ++ticket };
+    const fallback = () => {
+      if (relay !== request) return;
+      request.local = true;
+      display(el);
+    };
+    chrome.runtime.sendMessage({
+      action: "frameHover",
+      index,
+      ticket: request.ticket,
+      primary: primary(el),
+      page: page(el),
+      direct: item(source(el)),
+    }).then((shown) => {
+      if (!shown) fallback();
+    }, fallback);
+    return true;
+  }
+  function update() {
+    frame = 0;
+    if (!pointer || !enabled || locked || !menu.hidden) return;
+    if (remote && pointer.path.includes(current)) return;
+    if (placement?.outside && pointer.path.length) {
+      const { x, y, w, h } = placement;
+      // Bridge the narrow gap without switching to the next tile.
+      const margin = gap + 2;
+      const r = placement.rect;
+      const outside = pointer.x < r.left || pointer.x >= r.right || pointer.y < r.top || pointer.y >= r.bottom;
+      if (outside && pointer.x >= x - margin && pointer.x <= x + w + margin &&
+        pointer.y >= y - margin && pointer.y <= y + h + margin) return deferHide(350);
+    }
+    const el = mediaAt(pointer.x, pointer.y, pointer.path);
+    if (forward(el)) return;
+    if (relay && (relay.el !== el || !relay.local)) stopRelay();
+    if (!el) {
+      if (current) hide();
+      return;
+    }
+    display(el);
+  }
+  function track(e) {
+    if (!enabled || locked || !e.isTrusted) return;
+    const path = e.composedPath();
+    overHost = path.includes(host);
+    if (overHost) {
+      pointer = null;
+      clearTimeout(hideTimer);
+      hideTimer = 0;
+      return;
+    }
+    pointer = { x: e.clientX, y: e.clientY, path };
+    if (!frame) frame = requestAnimationFrame(update);
+  }
+  for (const type of ["pointermove", "pointerover", "mousemove", "mouseover"]) {
+    window.addEventListener(type, track, true);
+  }
+  function viewportChanged(event) {
+    if (event.composedPath?.().includes(host)) return;
+    placement = null;
+    if (locked) return;
+    if (pointer && menu.hidden) {
+      pointer.path = [];
+      if (!frame) frame = requestAnimationFrame(update);
+    } else if (current) hide();
+  }
+  window.addEventListener("scroll", viewportChanged, true);
+  window.addEventListener("resize", viewportChanged);
+  function reset() {
+    pointer = null;
+    stopRelay();
+    hide();
+  }
+  window.addEventListener("pagehide", reset);
+  window.addEventListener("blur", reset);
+  document.addEventListener("fullscreenchange", reset);
+  document.addEventListener("mouseleave", () => {
+    pointer = null;
+    stopRelay();
+    if (!locked && !remote && menu.hidden) hide();
+  });
+
+  chrome.storage.local.get("overlay").then((v) => {
+    enabled = v.overlay !== false;
+  });
+  chrome.storage.onChanged.addListener((changes) => {
+    if (changes.overlay) {
+      enabled = changes.overlay.newValue !== false;
+      if (!enabled) reset();
+    }
+  });
+  chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+    if (msg.action === "frameHover" || msg.action === "frameLeave") {
+      if (sender.id !== chrome.runtime.id || window !== window.top || !msg.originFrame) return;
+      if (msg.action === "frameLeave") {
+        if (remote?.originFrame === msg.originFrame && remote.ticket === msg.ticket) deferHide();
+        return respond(true);
+      }
+      if (!enabled || locked || !menu.hidden || document.fullscreenElement) return respond(false);
+      const win = window.frames[msg.index];
+      const anchor = win &&
+        [...document.querySelectorAll("iframe,frame")].find((f) => f.contentWindow === win);
+      if (!anchor) return respond(false);
+      pointer = null;
+      display(anchor, msg);
+      return respond(current === anchor);
+    }
+    if (msg.action !== "scan") return;
+    const list = [];
+    for (
+      const el of document.querySelectorAll(
+        'video,audio,img,image,source,[role="img"],[style*="background-image"]',
+      )
+    ) {
+      const picture = isPicture(el) && el.localName !== "source";
+      if (picture) {
+        const r = el.getBoundingClientRect();
+        if (Math.max(el.naturalWidth || 0, r.width) < 96 || Math.max(el.naturalHeight || 0, r.height) < 84) {
+          continue;
+        }
+      }
+      const src = source(el);
+      const entry = item(
+        src,
+        classify(src) || (picture ? "Ảnh" : el.tagName === "AUDIO" ? "Âm thanh" : "Video"),
+      );
+      if (entry) list.push(entry);
+      if (list.length >= 120) break;
+    }
+    respond(list);
+  });
+  window.__sudmOverlayInstalled = true;
+})();

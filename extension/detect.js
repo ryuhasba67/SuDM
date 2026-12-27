@@ -1,0 +1,100 @@
+function webUrl(value) {
+  try {
+    const u = new URL(value);
+    if (["https:", "http:"].includes(u.protocol) && !u.username && !u.password && value.length <= 16384) {
+      return u;
+    }
+  } catch {}
+}
+function classify(url, type = "") {
+  const parsed = webUrl(url);
+  if (!parsed) return;
+  const path = parsed.pathname.toLowerCase();
+  const mime = type.split(";")[0].toLowerCase();
+  if (/\.(m4s|ts|cmfv|cmfa|vtt|srt|mp4a)$/.test(path) || /video\/mp2t/.test(mime)) return;
+  if (/\.m3u8$/.test(path) || mime.includes("mpegurl")) return "HLS";
+  if (/\.mpd$/.test(path) || mime.includes("dash+xml")) return "DASH";
+  if (/\.(mp4|m4v|webm|mov|mkv|flv|avi|ogv)$/.test(path) || mime.startsWith("video/")) return "Video";
+  if (/\.(mp3|aac|oga|ogg|opus|wav|flac|m4a)$/.test(path) || mime.startsWith("audio/")) return "Âm thanh";
+  if (
+    /\.(png|jpg|jpeg|webp|avif|gif|heic|bmp)$/.test(path) || /^image\/(jpeg|png|gif|webp|avif|bmp)/.test(mime)
+  ) return "Ảnh";
+}
+function leaf(value) {
+  return (value || "").split(/[\\/]/).pop().replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, "").trim()
+    .slice(0, 255);
+}
+function dispositionFilename(header) {
+  // Quoted names can contain semicolons. Prefer RFC 5987 filename* in UTF-8.
+  let fallback = "";
+  for (const match of header.matchAll(/(?:^|;)\s*filename(\*?)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/gi)) {
+    const raw = (match[2] ?? match[3]).trim().replace(/\\(["\\])/g, "$1");
+    if (!match[1]) {
+      fallback = leaf(raw);
+      continue;
+    }
+    const encoded = /^utf-8'[^']*'(.*)$/i.exec(raw);
+    if (encoded) {
+      try {
+        const name = leaf(decodeURIComponent(encoded[1]));
+        if (name) return name;
+      } catch { /* fall back to the plain filename */ }
+    }
+  }
+  return fallback;
+}
+function item(url, kind, size = 0, filename = "", mime = "") {
+  const u = webUrl(url);
+  if (!u) return;
+  let name = u.pathname.split("/").pop() || u.hostname;
+  try {
+    name = decodeURIComponent(name);
+  } catch {}
+  filename = leaf(filename);
+  if (!filename) {
+    for (const [key, value] of u.searchParams) {
+      if (/^response-content-disposition$/i.test(key)) filename = dispositionFilename(value);
+      if (/^(filename|file|name|download)$/i.test(key) && /\.[a-z0-9]{1,10}$/i.test(value)) {
+        filename = leaf(value);
+      }
+      if (filename) break;
+    }
+  }
+  kind = kind || classify(url, mime) || "Tệp";
+  return {
+    url: u.href,
+    kind,
+    mode: ["HLS", "DASH", "Trang"].includes(kind) ? "media" : "direct",
+    filename,
+    mime,
+    name: filename || leaf(name) || u.hostname,
+    size,
+  };
+}
+// Display labels only. Keep the complete URL and suggested filename for SuDM.
+function mediaLabel(entry, number) {
+  if (entry.kind === "Trang") return "Video từ trang";
+  const name = entry.filename || entry.name || "";
+  const stem = name.replace(/\.[a-z0-9]{1,8}$/i, "");
+  const opaque = /^(?:[0-9_-]{8,}|[a-f0-9-]{20,}|[a-z0-9_-]{22,})$/i.test(stem) &&
+    (/\d/.test(stem) || /[A-Z].*[a-z]/.test(stem));
+  const prefix = entry.kind + " " + number;
+  if (!stem || opaque || /^(index|master|playlist|videoplayback|download|blob|stream)$/i.test(stem)) {
+    return prefix;
+  }
+  const short = name.length > 32 ? name.slice(0, 21) + "…" + name.slice(-9) : name;
+  return prefix + " · " + short;
+}
+function mediaSize(size) {
+  if (!size) return "";
+  return size >= 1048576 ? (size / 1048576).toFixed(1) + " MB" : Math.ceil(size / 1024) + " KB";
+}
+function social(url) {
+  const u = webUrl(url);
+  return u &&
+    /(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|vimeo\.com|x\.com)$/i
+      .test(u.hostname) &&
+    /\/(shorts|videos?|reels?|watch|stories|status|p|live|embed)(\/|$)|youtu\.be|fb\.watch|video\.php/i.test(
+      u.href,
+    );
+}

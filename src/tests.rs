@@ -1,0 +1,502 @@
+use super::*;
+use crate::manager::{clean_name, is_media, parse_url};
+use std::path::PathBuf;
+use uuid::Uuid;
+struct Sandbox(PathBuf);
+impl Sandbox {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("sudm-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        Self(root)
+    }
+    fn queue(&self) -> Shared {
+        let m = Manager::load(self.0.join("test.json")).unwrap();
+        m.lock().unwrap().settings.folder = self.0.clone();
+        m
+    }
+}
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn input(url: &str) -> Input {
+    Input {
+        url: url.into(),
+        mode: "auto".into(),
+        ..Default::default()
+    }
+}
+#[test]
+fn modes_and_paths() {
+    for u in [
+        "file:///C:/test",
+        "javascript:void(0)",
+        "http://a:b@example.com",
+        "data:text/html,hi",
+    ] {
+        assert!(parse_url(u).is_err())
+    }
+    for u in [
+        "https://youtu.be/123",
+        "https://www.facebook.com/reel/123",
+        "https://vt.tiktok.com/a",
+        "https://test.org/foo.M3U8?a=1",
+        "https://test.org/a.mpd",
+    ] {
+        assert!(is_media(&parse_url(u).unwrap()))
+    }
+    assert!(!is_media(
+        &parse_url("https://notyoutube.com/file.jpg").unwrap()
+    ));
+    assert_eq!(clean_name("CON.txt"), "_CON.txt");
+    assert_eq!(clean_name("..\\..\\a.jpg"), "_.._a.jpg");
+    assert_eq!(clean_name(".."), "download");
+}
+#[test]
+fn persistence_and_control() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let link = "https://example.org/ảnh.png";
+    let mut q = m.lock().unwrap();
+    q.add(input(link))?;
+    assert!(q.add(input(link)).is_err());
+    let token = q.token.clone();
+    q.action("rotate", "")?;
+    assert_ne!(q.token, token);
+    q.action("pause", "")?;
+    assert_eq!(q.jobs[0].status, Status::Paused);
+    q.action("resume", "")?;
+    assert_eq!(q.jobs[0].status, Status::Queued);
+    let reloaded = tmp.queue();
+    let mut q = reloaded.lock().unwrap();
+    assert_eq!(q.jobs[0].status, Status::Paused);
+    let id = q.jobs[0].id.clone();
+    q.action("remove", &id)?;
+    assert!(q.jobs.is_empty());
+    Ok(())
+}
+#[test]
+fn desktop_add_link_and_open_progress() -> Result<()> {
+    use egui::{Context, Event, Key, Modifiers, RawInput};
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let ctx = Context::default();
+    let mut app = ui::Desktop::new(&ctx, m.clone(), true);
+    let mut frame = |events, modifiers| {
+        let raw = RawInput {
+            focused: true,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1160., 740.),
+            )),
+            events,
+            modifiers,
+            ..Default::default()
+        };
+        ctx.run_ui(raw, |ui| app.frame(ui))
+    };
+    let key = |key, modifiers| Event::Key {
+        key,
+        modifiers,
+        pressed: true,
+        repeat: false,
+        physical_key: None,
+    };
+    let none = Modifiers::NONE;
+    frame(vec![], none);
+    frame(vec![key(Key::N, Modifiers::CTRL)], Modifiers::CTRL);
+    frame(vec![], none);
+    frame(
+        vec![Event::Paste("https://example.org/photo.jpg".into())],
+        none,
+    );
+    frame(vec![key(Key::Enter, none)], none);
+    frame(vec![], none);
+    let output = frame(vec![], none);
+    let q = m.lock().unwrap();
+    assert_eq!(q.jobs.len(), 1);
+    assert_eq!(q.jobs[0].folder, tmp.0.join("Pictures"));
+    assert_eq!(q.jobs[0].lane_limit, Some(8));
+    assert!(q.pending.is_none());
+    assert!(
+        output.shapes.iter().any(
+            |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Chi tiết lượt tải")
+        )
+    );
+    Ok(())
+}
+#[test]
+#[ignore = "Manual Windows smoke test, set SUDM_PREVIEW_DIALOG=1 to display"]
+fn native_browser_dialog() -> Result<()> {
+    if std::env::var("SUDM_PREVIEW_DIALOG").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.settings.folder = PathBuf::from(r"D:\Downloads");
+    let mut demo = input("https://cdn.example.org/42");
+    demo.filename = "Khám phá Đà Nẵng · 4K.mkv".into();
+    demo.mode = "direct".into();
+    q.prompt(demo)?;
+    drop(q);
+    native::run(m, true)
+}
+#[test]
+fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let token = m.lock().unwrap().token.clone();
+    let mut req = tiny_http::TestRequest::new().with_method(Method::Post)
+        .with_path("/prompt")
+        .with_header(tiny_http::Header::from_bytes("host",ADDRESS).unwrap())
+        .with_header(tiny_http::Header::from_bytes("origin","chrome-extension://test").unwrap())
+        .with_header(tiny_http::Header::from_bytes("x-sudm-token",token.as_str()).unwrap())
+        .with_body(r#"{"url":"https://cdn.example.org/123-456","mode":"direct","filename":"Example 01.mkv","mime":"video/x-matroska"}"#)
+        .into();
+    assert_eq!(request(&mut req, &m).0, 202);
+    assert!(m.lock().unwrap().foreground);
+    let ctx = egui::Context::default();
+    let mut app = ui::Desktop::new(&ctx, m.clone(), true);
+    app.standalone = true;
+    let mut frame = |events| {
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1160., 740.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame(ui),
+        )
+    };
+    frame(vec![]);
+    let out = frame(vec![]);
+    let labels: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text()),
+            _ => None,
+        })
+        .collect();
+    assert!(labels.contains(&"Example 01.mkv"));
+    assert!(labels.contains(&"Tự động · Video"));
+    assert!(labels.iter().any(|s| s.ends_with("\\Video")));
+    assert!(m.lock().unwrap().jobs.is_empty());
+    frame(vec![egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    frame(vec![]);
+    assert!(m.lock().unwrap().jobs.is_empty());
+    let mut second = input("https://example.org/recording.mkv");
+    second.mode = "direct".into();
+    m.lock().unwrap().prompt(second)?;
+    frame(vec![]);
+    let mut out = frame(vec![]);
+    for label in ["16", "Bắt đầu tải"] {
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing control {label}"));
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(vec![button(false)]);
+        out = frame(vec![]);
+    }
+    let q = m.lock().unwrap();
+    assert_eq!(q.jobs[0].lane_limit, Some(16));
+    assert_eq!(q.settings.lanes, 8);
+    assert_eq!(q.jobs[0].category, "Video");
+    drop(q);
+    assert_eq!(tmp.queue().lock().unwrap().jobs[0].lane_limit, Some(16));
+    Ok(())
+}
+#[test]
+fn updated_destination_keeps_partial_download() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.add(input("https://example.org/id-321"))?;
+    let old = q.jobs[0].work();
+    fs::create_dir_all(&old)?;
+    fs::write(old.join("0"), b"partial")?;
+    q.jobs[0].name = "test.mkv".into(); // 0.2.0 saved the new name with the old directory.
+    q.save()?;
+    drop(q);
+    let reloaded = tmp.queue();
+    let mut q = reloaded.lock().unwrap();
+    let j = &mut q.jobs[0];
+    assert_eq!(j.folder, tmp.0.join("Video"));
+    assert_eq!(j.category, "Video");
+    assert_eq!(j.work(), old);
+    assert_eq!(fs::read(j.work().join("0"))?, b"partial");
+    j.set_name("corrected.jpg".into());
+    assert_eq!(j.folder, tmp.0.join("Pictures"));
+    assert_eq!(j.work(), old);
+    q.add_as(input("https://example.org/id-322"), Some(0))?;
+    q.jobs[0].set_name("other.mkv".into());
+    assert_eq!(q.jobs[0].folder, tmp.0);
+    assert!(clean_name(&format!("{}.mkv", "x".repeat(170))).ends_with(".mkv"));
+    assert_eq!(
+        direct::with_extension("a".into(), "video/x-matroska"),
+        "a.mkv"
+    );
+    Ok(())
+}
+#[test]
+fn category_patterns_and_priority() -> Result<()> {
+    let mut rule = category::Category {
+        name: "Reports".into(),
+        folder: "Reports".into(),
+        extensions: "*.PDF, .tar.gz".into(),
+        names: "Report-*, hoá đơn".into(),
+        addresses: "https://files.example.org/*/export*".into(),
+        all: true,
+        ..Default::default()
+    };
+    rule.validate()?;
+    let url = "https://files.example.org/12/export?id=3";
+    assert!(rule.matches(url, "report-01.pdf"));
+    assert!(rule.matches(url, "Hoá đơn 12.TAR.GZ"));
+    assert!(!rule.matches(url, "report-01.jpg"));
+    assert!(!rule.matches("https://example.org/", "report-01.pdf"));
+    rule.all = false;
+    assert!(rule.matches(url, "unknown"));
+    let tmp = Sandbox::new();
+    let mut rules = category::defaults();
+    rules.insert(0, rule);
+    let route = category::Route {
+        base: tmp.0.clone(),
+        rules,
+    };
+    assert_eq!(route.resolve(url, "report-01.pdf").0, tmp.0.join("Reports"));
+    Ok(())
+}
+#[test]
+fn legacy_settings_and_manual_destinations() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.configure(serde_json::from_value(serde_json::json!({
+        "folder": tmp.0, "lanes": 8, "parallel": 3, "quality": 0, "light": false
+    }))?)?;
+    assert!(q.settings.automatic && q.settings.notify && q.settings.dialog);
+    assert_eq!(q.settings.categories.len(), 6);
+    q.add_as(input("https://example.org/file.jpg"), Some(0))?;
+    assert_eq!(q.pending.as_ref(), Some(&q.jobs[0].id));
+    assert_eq!(q.jobs[0].folder, tmp.0);
+    q.pending.take();
+    q.settings.dialog = false;
+    q.settings.automatic = false;
+    q.add(input("https://example.org/file.zip"))?;
+    assert!(q.pending.is_none());
+    assert_eq!(q.jobs[0].folder, tmp.0);
+    q.settings.categories[0].folder = tmp.0.join("Custom");
+    q.add_as(input("https://example.org/other.jpg"), Some(1))?;
+    assert_eq!(q.jobs[0].folder, tmp.0.join("Custom"));
+    assert!(q.jobs[0].route.is_none());
+    Ok(())
+}
+#[test]
+fn final_name_uses_original_rules() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.settings.temp = tmp.0.join("scratch");
+    q.add(input("https://example.org/download?id=3"))?;
+    q.settings.categories.clear();
+    q.save()?;
+    drop(q);
+    let j = tmp.queue().lock().unwrap().jobs[0].clone();
+    assert!(j.work().starts_with(tmp.0.join("scratch")));
+    assert_eq!(j.folder, tmp.0);
+    fs::create_dir_all(j.work())?;
+    let file = j.work().join("single");
+    fs::write(&file, b"abc")?;
+    let (name, len, folder, cat) = manager::finish(&j, file, "archive.ZIP")?;
+    assert_eq!(folder, tmp.0.join("Compressed"));
+    assert_eq!(cat, "Tệp nén");
+    assert_eq!(len, 3);
+    assert_eq!(fs::read(folder.join(name))?, b"abc");
+    Ok(())
+}
+#[test]
+fn combining_and_collision() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.add(input("https://example.org/file.bin"))?;
+    let j = q.jobs[0].clone();
+    drop(q);
+    fs::create_dir_all(j.work())?;
+    direct::test_combine(&j)?;
+    fs::write(tmp.0.join("file.bin"), b"existing")?;
+    let name = manager::publish(&j.work().join("0"), &tmp.0, "file.bin")?;
+    assert_eq!(name, "file (1).bin");
+    assert_eq!(fs::read(tmp.0.join(name))?, b"abcdefghijk");
+    assert_eq!(fs::read(tmp.0.join("file.bin"))?, b"existing");
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires HTTPS access to static.crates.io and index.crates.io"]
+fn https_download() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    for (url, lanes, expected) in [
+        (
+            "https://static.crates.io/crates/windows/windows-0.62.2.crate",
+            8,
+            "527FADEE13E0C05939A6A05D5BD6EEC6CD2E3DBD648B9F8E447C6518133D8580",
+        ),
+        ("https://index.crates.io/config.json", 1, ""),
+    ] {
+        m.lock().unwrap().add(input(url))?;
+        let j = m.lock().unwrap().jobs[0].clone();
+        fs::create_dir_all(j.work())?;
+        println!("request {} {}", j.url, j.id);
+        let (path, result_name) = direct::download(&m, &j, 8)?;
+        println!("name {result_name}");
+        let q = m.lock().unwrap();
+        let job = &q.jobs[0];
+        println!("{lanes} lanes, {} bytes", job.bytes);
+        assert_eq!(job.lanes, lanes);
+        assert_eq!(job.parts.len(), lanes);
+        assert_eq!(job.parts.iter().map(|p| p.bytes).sum::<u64>(), job.bytes);
+        assert!(job.parts.iter().all(|p| p.size == 0 || p.size == p.bytes));
+        assert_eq!(job.bytes, path.metadata()?.len());
+        if !expected.is_empty() {
+            use sha2::{Digest, Sha256};
+            assert_eq!(format!("{:X}", Sha256::digest(fs::read(&path)?)), expected);
+            drop(q);
+            // Simulate interrupted assembly and a partially written segment.
+            let part = j.work().join("2");
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&part)?
+                .set_len(1024)?;
+            let prior = j.work().join("1").metadata()?.modified()?;
+            let (resumed, _) = direct::download(&m, &j, 4)?;
+            assert_eq!(j.work().join("1").metadata()?.modified()?, prior);
+            assert_eq!(
+                format!("{:X}", Sha256::digest(fs::read(resumed)?)),
+                expected
+            );
+        } else {
+            assert!(fs::read_to_string(path)?.contains("static.crates.io"))
+        }
+    }
+    Ok(())
+}
+#[test]
+fn authorization_and_queue() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let valid = m.lock().unwrap().token.clone();
+    for (origin, token, status) in [
+        ("chrome-extension://demo", "bad", 403),
+        ("https://example.org", valid.as_str(), 403),
+        ("chrome-extension://demo", valid.as_str(), 200),
+        ("chrome-extension://demo", valid.as_str(), 400),
+    ] {
+        let mut req = tiny_http::TestRequest::new()
+            .with_method(Method::Post)
+            .with_path("/add")
+            .with_header(tiny_http::Header::from_bytes("host", ADDRESS).unwrap())
+            .with_header(tiny_http::Header::from_bytes("origin", origin).unwrap())
+            .with_header(tiny_http::Header::from_bytes("x-sudm-token", token).unwrap())
+            .with_body(r#"{"url":"https://example.org/v.m3u8","mode":"media"}"#)
+            .into();
+        assert_eq!(request(&mut req, &m).0, status);
+    }
+    let q = m.lock().unwrap();
+    assert_eq!(q.jobs.len(), 1);
+    assert!(q.jobs[0].media);
+    Ok(())
+}
+#[test]
+#[ignore = "Requires local ffmpeg and yt-dlp"]
+fn media_fixture() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let input_file = tmp.0.join("sample.mp4");
+    let result = Command::new(media::bin().join("ffmpeg.exe"))
+        .args([
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=256x144:rate=10:duration=2",
+            "-c:v",
+            "mpeg4",
+            "-q:v",
+            "10",
+        ])
+        .arg(&input_file)
+        .status()?;
+    assert!(result.success());
+    m.lock()
+        .unwrap()
+        .add(input("https://example.org/sample.mp4"))?;
+    let mut job = m.lock().unwrap().jobs[0].clone();
+    job.url = reqwest::Url::from_file_path(&input_file)
+        .unwrap()
+        .to_string();
+    fs::create_dir_all(job.work())?;
+    let (path, name) = media::download(&m, &job, 8)?;
+    assert_eq!(name, "sample.mp4");
+    assert_eq!(fs::read(path)?, fs::read(input_file)?);
+    assert!(m.lock().unwrap().jobs[0].bytes > 0);
+    Ok(())
+}
+#[test]
+#[ignore = "Requires permission to connect to localhost"]
+fn paired_bridge() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let srv = Server::http("127.0.0.1:0").unwrap();
+    let addr = srv.server_addr().to_string();
+    let shared = m.clone();
+    let task = thread::spawn(move || {
+        for mut req in srv.incoming_requests().take(2) {
+            let (status, msg) = request(&mut req, &shared);
+            req.respond(Response::from_string(msg).with_status_code(status))
+                .unwrap()
+        }
+    });
+    let client = reqwest::blocking::Client::new();
+    let valid = m.lock().unwrap().token.clone();
+    for (token, status) in [("invalid".to_string(), 403), (valid, 200)] {
+        let response = client
+            .post(format!("http://{addr}/add"))
+            .header("Host", ADDRESS)
+            .header("X-SuDM-Token", token)
+            .header("Origin", "chrome-extension://test")
+            .body(r#"{"url":"https://example.org/demo.mp4"}"#)
+            .send()?;
+        assert_eq!(response.status().as_u16(), status)
+    }
+    task.join().unwrap();
+    assert_eq!(m.lock().unwrap().jobs.len(), 1);
+    Ok(())
+}

@@ -1,0 +1,126 @@
+# Tiến độ Su Download Manager
+
+## 27/12/2026 · Tiện ích 0.2.7 · Ứng dụng 0.2.5
+
+- Đã xem sudm-bug1.mp4. Trong giây 2–4, nút dịch từ phải sang trái trên cùng một ảnh. Bỏ cách định vị theo con trỏ và gửi lại tọa độ iframe khi chuột đi xa. Nút ưu tiên góc ngoài trên phải, trên trái, sau đó các góc ngoài còn lại. Khi hết chỗ, nút neo ở góc trong trên phải. Áp dụng chung cho ảnh, ảnh nền, video, âm thanh và video nhúng.
+- Đạt `bin/deno.exe check --cached-only` với JavaScript và `bin/deno.exe run --cached-only --allow-read tools/check-ui.js` với bộ đệm target/denocache. Đã mô phỏng rê ngang và chéo, khung bị cắt, góc bị che, khe 3 px, chọn đúng ảnh trong lưới, iframe và toàn màn hình. Chưa kiểm tra trực tiếp trên Facebook.
+- Đạt `cargo fmt --check`, `cargo test --release --offline --locked` (13 đạt, 4 bỏ qua) và `cargo build --release --offline --locked`. Đối chiếu EXE đang chạy với bản build, cập nhật tiện ích và README trong dist/SuDM, đóng gói lại ZIP và kiểm tra SHA-256 của 22 tệp cùng các tệp tiện ích với nguồn. Chỉ cần tải lại tiện ích và làm mới tab.
+
+## 27/12/2026 · Tiện ích 0.2.6 · Ứng dụng 0.2.5
+
+- Sửa vị trí nút trên mọi trang. Việc dò mục và đặt nút cùng dùng phần khung còn nhìn thấy sau khi cắt theo vùng cuộn và khung cha. Ưu tiên cạnh trống trong phạm vi 88 px, cách mép 3 px. Nếu thiếu chỗ, nút nằm gần chuột trong ô đang trỏ. Nút đứng yên lúc rê tới, đổi vị trí khi con trỏ đi cách tâm nút hơn 144 px. Chuyển cả vị trí tương đối khi trỏ video nhúng.
+- Đạt `bin/deno.exe check --cached-only` cho JavaScript và `bin/deno.exe run --cached-only --allow-read tools/check-ui.js` với bộ đệm target/denocache. Mô phỏng ảnh lớn bị cắt trong lưới, qua khe để bấm đúng ảnh, ô bên cạnh, trình phát sát thanh tìm kiếm, toàn màn hình, iframe và vùng bình luận. Chưa xác minh trên các trang thật.
+- Đạt `cargo fmt --check`, `cargo test --release --offline --locked` (13 đạt, 4 bỏ qua) và `cargo build --release --offline --locked`. Bản EXE đang chạy trùng SHA-256 với bản build. Cập nhật tiện ích và README trong dist/SuDM, tạo lại ZIP từ thư mục này, kiểm tra SHA-256 đủ 22 tệp và đối chiếu tiện ích với nguồn. Thư mục giải nén phụ dist/SuDM-Windows-x64 không còn ở thời điểm đóng gói. Tải lại tiện ích và làm mới tab để nhận bản sửa.
+
+## 27/12/2026 · SuDM và tiện ích 0.2.5
+
+- Nút tải 56 × 32 px ưu tiên khoảng trống ngoài ảnh, video và âm thanh. Bấm biểu tượng để gửi mục đang trỏ. Mũi tên mở danh sách đánh số với tên gọn, dung lượng và độ phân giải khi có. Bấm tên để gửi một mục hoặc chọn nhiều ô rồi gửi lần lượt qua /prompt. Tên hiển thị rút gọn chỉ dùng trong giao diện.
+- Giới hạn nhận diện theo hộp thoại, bài viết và vùng bị cắt khi cuộn. Rời ảnh sang vùng trống sẽ ẩn nút, có khoảng chờ 300 ms khi đi qua khe giữa ảnh và nút. Đã thử mô phỏng hộp bình luận có video ở lớp dưới, cuộn khi trỏ lên nút, chọn nhiều ảnh, tên video dạng mã, video nhúng, ảnh nền CSS và âm thanh.
+- Bảng tải có thêm chỗ cho tên tệp, giữ phần cuối tên dài. Đổi biểu tượng mở tệp, màu loại tệp và trạng thái hoàn tất, chỉnh ô tìm kiếm, trạng thái lọc trống, nút điều khiển hàng đợi và biểu đồ khi đứng yên. Đã mở cả hai EXE portable bằng dữ liệu mẫu riêng và xem ảnh chụp sáng, tối. Cập nhật dist/screenshots/jobs.png và dist/SuDM-Preview.html.
+- Đạt `cargo fmt --check`, `cargo build --release --offline --locked`, `cargo test --release --offline --locked` (13 đạt, 4 bỏ qua), chạy riêng `cargo test --release --offline --locked media_fixture -- --ignored` đạt. Đạt `bin/deno.exe check --cached-only` với các tệp JS và `bin/deno.exe run --cached-only --allow-read tools/check-ui.js` với DENO_DIR trỏ đến target/denocache. Chrome headless gặp lỗi GPU hoặc quá thời gian khi mở trang mẫu. Chưa xác minh trực tiếp trên Facebook.
+- Đóng gói bằng `tools/package.ps1 -Offline`, đối chiếu SHA-256 đủ 22 tệp ZIP với hai thư mục portable và các tệp tiện ích với nguồn. Đã chuyển EXE 0.2.2 bị khóa sang target để giữ phiên cũ chạy. Thoát hẳn rồi mở lại SuDM, tải lại tiện ích và làm mới các tab.
+
+## 26/12/2026 · Tiện ích 0.2.4 · Ứng dụng 0.2.2
+
+- Nút tải video ưu tiên góc trên bên phải ngoài khung hình. Menu nguồn mở về trái. Khi không có chỗ bên ngoài, nút thu gọn ở góc phải bên trong. Nút ảnh giữ nguyên vị trí.
+- Khi trình phát nằm sát mép trên iframe, tiện ích chuyển thông tin video qua worker đến trang chính cùng tab để đặt nút theo khung nhúng ngoài cùng. Có khoảng chờ khi di chuột từ khung phát sang nút. Nếu không liên lạc được với trang chính, nút vẫn hiện trong khung nhúng. Không thêm quyền trình duyệt.
+- Đã chạy `bin/deno.exe check` với từng tệp JS tiện ích và `bin/deno.exe run --allow-read tools/check-ui.js`. Mô phỏng YouTube, thanh điều hướng có nút ở bên phải, iframe lồng nhau, di chuột lên nút, chọn nguồn, bấm tải, mất liên lạc với trang chính và toàn màn hình đều đạt. Chưa kiểm tra trực tiếp trên trình duyệt với trang trong ảnh.
+- `cargo fmt --check` và `cargo build --release --offline --locked` đạt. `cargo test --release --offline --locked` có 13 bài đạt và 4 bài bỏ qua. Giữ nguyên EXE trong dist, đồng bộ tiện ích và README ở hai thư mục portable. Đã đối chiếu SHA-256 của 22 tệp trong ZIP với cả hai thư mục và các tệp trong extension với nguồn.
+
+## 26/12/2026 · Tiện ích 0.2.3 · Ứng dụng 0.2.2
+
+- Nút tải video ưu tiên vùng trống ngoài mép trên, cách 6 px. Kiểm tra các nút, logo và ô tìm kiếm bên dưới vị trí dự kiến. Nếu thiếu chỗ, thử phía dưới và hai cạnh, sau đó thu gọn ở sát góc khi video chiếm hết vùng hiển thị. Các ảnh giữ vị trí cũ. Menu nguồn mở độc lập để không đẩy nút đi.
+- Đã chạy `bin/deno.exe check` cho JavaScript của tiện ích và `bin/deno.exe run --allow-read tools/check-ui.js`. Kiểm thử DOM mô phỏng thanh điều hướng cao 56 px, vị trí logo và tìm kiếm, cạnh bên, bên dưới, toàn màn hình, mở menu, chuyển con trỏ và trở lại ảnh. Chưa thử trực tiếp trên YouTube.
+- Đồng bộ tiện ích và README trong cả hai thư mục dist, đóng gói lại ZIP và đối chiếu SHA-256 của đủ 22 tệp. Giữ nguyên EXE 0.2.2. Tải lại tiện ích rồi làm mới tab để áp dụng.
+
+## 26/12/2026 · v0.2.2 · Windows x64
+
+### Thay đổi trong phiên bản này
+
+- Yêu cầu từ extension mở BrowserDialog với cửa sổ Windows và ngữ cảnh egui riêng, tự đổi chiều cao. Xác nhận, chọn luồng, xem tiến độ và đóng hộp thoại không kéo cửa sổ quản lý lên. Khi cửa sổ riêng không thể khởi tạo, app có thể nhận yêu cầu bằng hộp thoại bên trong cửa sổ chính.
+- Cài đặt → Nâng cao có Khởi động cùng Windows và Đóng xuống khay hệ thống. Hai mục mặc định tắt. Đăng ký HKCU Run cho tài khoản hiện tại với tham số --tray khi người dùng lưu thay đổi. Nhấp trái để mở, nhấp phải để mở menu hoặc thoát. Khi Windows không nhận biểu tượng, giữ cửa sổ chính mở.
+- Nút nổi dùng DOM và Shadow DOM, tránh innerHTML, tận dụng popover để hiện trên lớp phủ. Theo dõi ảnh và video trong vùng nhìn thấy, kiểm tra tọa độ khi phần tử bị lớp khác che, hỗ trợ cả mouse và pointer. Gắn script từ document_start và bổ sung quyền scripting để nạp lại khi cần. Cần cập nhật cả app lẫn extension.
+
+### Kiểm tra
+
+- `cargo test --release --offline --locked -- --include-ignored --skip paired_bridge --skip native_browser_dialog` đạt 15 bài. Chạy riêng native_browser_dialog với SUDM_PREVIEW_DIALOG=1. Đã xác nhận hai HWND khác nhau, đóng cửa sổ tải vẫn thao tác cài đặt ở cửa sổ chính. Xem dist/screenshots/standalone.png và advanced.png.
+- `bin/deno.exe run --allow-read tools/check-ui.js` đạt bài mô phỏng chặn innerHTML, popover, ảnh cạnh nhau và ảnh hoặc video nằm dưới lớp phủ tách rời. Chrome và Edge trong môi trường thử lỗi hiển thị hoặc hết thời gian khi nạp trang thử cục bộ. Cần xác minh lại trên Facebook thật sau khi tải lại tiện ích.
+- Phiên Windows thử nghiệm không có Shell_TrayWnd. Đã kiểm tra xử lý lỗi đăng ký biểu tượng khi bấm X. Chưa xác nhận menu ở khay thật và đăng nhập lại Windows. Không thay đổi thiết lập khởi động trên máy người dùng khi thử. Giới hạn kết nối loopback ở bản trước vẫn cần kiểm tra ngoài môi trường này.
+- Đóng gói bằng `tools/package.ps1 -Offline` và cập nhật cả hai thư mục trong dist. SHA-256 của SuDM.exe là `9568B4579575BD115DF27F5B82551CD4B19F8BDF02BF5D24E02CD1FC2CDA966B`.
+
+## 26/12/2026 · v0.2.1 · Windows x64
+
+### Thay đổi trong phiên bản này
+
+- Cập nhật đồng bộ app, ZIP và extension. Phiên 0.2.0 đang mở được giữ nguyên, cần đóng rồi mở lại. Tải lại tiện ích, xác nhận quyền downloads và làm mới các tab đã mở.
+- Tiện ích nhận lượt tải qua chrome.downloads.onDeterminingFilename khi đã ghép nối. Dùng POST /prompt với xác thực để mở hộp thoại SuDM, đưa cửa sổ lên khi đang thu nhỏ. Chỉ khi app nhận yêu cầu và trả 202 mới hủy lượt tải của trình duyệt và dọn đúng mục bị ngắt. Giữ hành vi trình duyệt khi mất kết nối hoặc tắt tùy chọn. Các yêu cầu đến cùng lúc chờ lần lượt. Tải từ menu, popup và nút nổi cũng qua hộp thoại.
+- Nút nổi xét vị trí con trỏ trong nhóm ảnh, lớp phủ, SVG image và ảnh nền CSS. Popup nhận tên từ Content-Disposition, filename* UTF-8, tên do trình duyệt cung cấp và tham số URL. Tên dài xuống dòng và được giữ phần mở rộng khi lưu. Nếu nguồn không cung cấp tên mô tả, vẫn có thể chỉ thấy mã cuối URL.
+- Đồng bộ danh mục và nơi lưu lúc nhận tên thật, kể cả khi nạp lại các mục tự động đang dở từ 0.2.0. Giữ nguyên nơi chứa các phần tải dở và lựa chọn thủ công. Hộp thoại chọn 1–16 luồng riêng cho một tệp, nút nhanh 4, 8 và 16, mặc định theo Cài đặt (ban đầu 8).
+
+### Kiểm tra
+
+- `cargo fmt --check`, `cargo test --release --offline --locked -- --include-ignored --skip paired_bridge` đạt 15 bài. Có mô phỏng yêu cầu trình duyệt, kiểm tra hộp thoại egui, hủy, chọn 16, lưu và đọc lại, tên có dấu và đổi thư mục khi còn phần tải dở. Đã bấm chọn 16 trên bản EXE. Ảnh ở dist/screenshots/choose16.png và dist/screenshots/actual.png.
+- Thử tải HTTPS thật với cấu hình theo tệp 16 luồng và mặc định 8, đủ 16 phần, 9.360.572 byte, SHA-256 khớp. Không dùng hàng đợi của người dùng.
+- `bin/deno.exe check` cho các tệp JS và `bin/deno.exe run --allow-read tools/check-ui.js` đạt. Mô phỏng hai ảnh cạnh nhau dưới lớp phủ, tên từ tiêu đề HTTP, chuyển giao thành công, bỏ qua URL blob, cửa sổ riêng tư, mất kết nối, tắt tích hợp và chưa ghép nối.
+- `tools/package.ps1 -Offline` và đối chiếu 22 tệp trong ZIP với cả hai bản trong dist đều khớp. SHA-256 của SuDM.exe là `08EBA6E9C3DA1B4D0A76A035736FE02F563FADE604647D611D16919EFB6FAEEC`.
+- Kết nối thử localhost trong `paired_bridge` vẫn gặp Windows 10013. Chưa xác nhận trực tiếp trên Chrome/Edge với Facebook và trang tải thật. Hộp thoại SuDM chỉ thay thế khi trình duyệt báo lượt tải hợp lệ qua API và app nhận thành công. Tệp cần phiên đăng nhập, yêu cầu POST hoặc nguồn không hỗ trợ Range vẫn có giới hạn.
+
+## 26/12/2026 · v0.2.0 · Windows x64
+
+### Thay đổi trong phiên bản này
+
+- Đã thay giao diện WebView2 bị đen bằng egui, winit và softbuffer vẽ trên CPU. Kiểm tra cả dist/SuDM/SuDM.exe và dist/SuDM-Windows-x64/SuDM.exe trên Windows. Cả hai hiện giao diện và phản hồi thao tác. Bộ đóng gói bỏ WebView2Loader.dll.
+- Đã tạo icon nền đen, mũi tên vàng lớn và chữ Su nhỏ ở góc, đồng bộ EXE, cửa sổ và extension. Dùng Lucide cho giao diện.
+- Thư mục tải, thư mục tạm, 6 danh mục mặc định, thêm, sửa, xóa, sắp xếp và khôi phục quy tắc. Xét đuôi tệp, URL và tên theo một hoặc mọi nhóm. Tự phân loại mặc định cho cả ứng dụng lẫn extension. Tác vụ lưu bản quy tắc ban đầu, kiểm tra lại tên trước khi xuất tệp và hỗ trợ chọn thủ công. Tệp cũ giữ nguyên.
+- Hộp thoại tải có thể ẩn. Chi tiết luồng có thể thu gọn, hiển thị byte và tiến độ riêng. yt-dlp cung cấp số phân đoạn tùy nguồn. Hộp thoại hoàn tất có Mở tệp và Mở thư mục. Thông báo Windows dùng WinRT với hai nút khi SuDM đang chạy. Có tùy chọn hộp thoại, thông báo, giữ máy thức khi tải, IPv4, theme và kiểm tra công cụ media.
+- README.md và AGENTS.md đã cập nhật. dist/SuDM-Preview.html hiển thị các ảnh chụp trong dist/screenshots, gồm hai ảnh từ lượt tải HTTPS thật và các ảnh dữ liệu mẫu. Tạo lại trang bằng `bin/deno.exe run --allow-read --allow-write=dist tools/preview.js` khi đã có ảnh.
+
+### Kiểm tra
+
+- `cargo fmt --check` và `cargo test --release --offline --locked -- --include-ignored --skip paired_bridge` đạt 12 bài. Có kiểm tra cấu hình cũ, tự phân loại, chỉ định thư mục, tên thật khi hoàn tất, Ctrl+N → dán URL → Enter → hộp thoại tiến độ trong egui, dữ liệu từng luồng, tải tiếp, kiểm tra SHA-256 và video tự tạo.
+- Dùng dữ liệu riêng để thử hai bản EXE. Đã kiểm tra thêm liên kết, thu gọn và mở rộng 8 luồng, cài đặt thư mục và sửa danh mục. Từ bản dist, bấm Tiếp tục cho tác vụ HTTPS thử nghiệm, thấy 8 luồng cập nhật rồi chuyển sang 100%. Đã lưu tệp 9.360.572 byte vào Compressed theo quy tắc .crate đặt riêng khi thử. Lượt thứ hai thêm (1) vào tên. Hai tệp có SHA-256 khớp nguồn.
+- `bin/deno.exe check` các tệp extension và `bin/deno.exe run --allow-read tools/check-ui.js` đạt kiểm tra manifest, phát hiện media và popup mô phỏng.
+- `tools/package.ps1 -Offline` tạo dist/SuDM-Windows-x64.zip. Đã đối chiếu SHA-256 cả 22 tệp trong ZIP với cả hai thư mục. SHA-256 của SuDM.exe là `F4BD732BD849C9702B0D0A93A4D9112FD04A7D38B9B49D0D7142A0C737ED4313`.
+
+### Còn cần xác minh
+
+- Bài `paired_bridge` khi chạy với kết nối thật đến 127.0.0.1 gặp Windows 10013 trong môi trường thử. Bài xác thực yêu cầu nội bộ đã đạt. Chưa thử trình duyệt thật, nút nổi và các nguồn TikTok, Facebook Reels, YouTube Shorts trực tuyến.
+- Đã thấy các nút hoàn tất trong app. Đã tắt thông báo trong hồ sơ thử tải EXE. Cần thử biểu ngữ Windows, đăng ký theo người dùng và nhấn hai nút khi đang chạy trong phiên Windows thông thường.
+- Chưa thử sao chép giữa hai ổ vật lý, quản lý nguồn điện hay phát hành có ký số.
+
+## Lịch sử bản cũ
+
+Giao diện và thông tin đóng gói bên dưới chỉ áp dụng cho v0.1.0.
+
+## 26/12/2026 · v0.1.0 · Windows x64
+
+Bản thử nghiệm đầu tiên đã build và đóng gói. Chưa xác nhận hoạt động trọn vẹn trên Windows ngoài môi trường chạy thử.
+
+### Bàn giao
+
+- Mở dist/SuDM/SuDM.exe hoặc giải nén dist/SuDM-Windows-x64.zip. Cần giữ nguyên thư mục đi kèm. Có 23 tệp trong ZIP đã kiểm tra SHA-256 từng tệp với thư mục đích.
+- dist/SuDM-Preview.html là bản xem trước độc lập, dùng dữ liệu mô phỏng. Không nhận tải xuống. Tạo lại bằng `bin/deno.exe run --allow-read --allow-write=dist tools/preview.js`.
+- README.md hướng dẫn dùng, ghép nối extension và build. AGENTS.md ghi quy ước cho phiên sau.
+
+### Đã triển khai
+
+- Rust, Tao, Wry và WebView2. Giao diện tiếng Việt đen và vàng gold mặc định, có chế độ sáng. Logo Su riêng cho cửa sổ, EXE và extension, icon Lucide ở menu, trạng thái, loại tệp và thao tác.
+- Tải HTTP/HTTPS bằng Range, tối đa 16 luồng mỗi tệp và 6 tác vụ đồng thời. Kiểm tra phạm vi và phiên bản tệp. Thử lại theo phần, ghép tệp và tránh ghi đè. Hàng đợi, lưu lịch sử, tạm dừng, tiếp tục, thử lại, tìm kiếm, lọc, chi tiết, biểu đồ tốc độ và cài đặt.
+- Media dùng yt-dlp 2026.12.12, FFmpeg/FFprobe win64 LGPL và Deno 2.9.10. Đã đối chiếu SHA-256 công cụ tải về với digest từ GitHub Releases. Chế độ tự động, tệp trực tiếp hoặc trang video, giới hạn độ phân giải, HLS và DASH.
+- Extension Manifest V3 có popup, quét DOM, theo dõi loại phản hồi theo tab, nút nổi, menu chuột phải, ghép nối qua 127.0.0.1:47821. Không lấy cookie.
+
+### Đã kiểm tra
+
+- `cargo fmt --check` và `cargo build --release --offline --locked` thành công.
+- `cargo test --release --offline --locked -- --include-ignored --skip paired_bridge` qua 8 bài. Có kiểm thử xác thực và thêm hàng đợi bằng tiny_http::TestRequest, kiểm tra sai Range, ghép tệp, trùng tên và lịch sử.
+- Tải thật tệp windows-0.62.2.crate 9.360.572 byte bằng 8 luồng, SHA-256 khớp. Cắt ngắn một phần, tải tiếp và xác nhận hash, giữ nguyên phần hoàn chỉnh. Tệp cấu hình 76 byte tải một luồng. Máy chủ thử nghiệm trả 200 khi dùng bytes=0-0 hoặc If-Range, nên dùng bytes=0-1 và If-Match hoặc If-Unmodified-Since.
+- Tạo video mẫu cục bộ bằng FFmpeg, tải qua yt-dlp trong kiểm thử và so sánh byte. Chỉ bản test cho phép URL file của mẫu.
+- `bin/deno.exe run --allow-read tools/check-ui.js` qua kiểm tra DOM giả lập, trạng thái giao diện, hộp thoại, nhận diện media, manifest và popup. Preview hiện 6 hàng mẫu trong kiểm tra DOM. Không có dữ liệu giả trong ứng dụng thật.
+- `tools/package.ps1 -Offline` chạy thành công. Có thể nạp `. .\tools\env.ps1` ở PowerShell. Máy này có Rust GNU cục bộ trong D:\Suihm\dev-tools. Cargo đã có cache cho Cargo.lock. Schannel bị giới hạn trong môi trường thử.
+
+### Việc cần xác minh tiếp
+
+1. Chạy dist/SuDM/SuDM.exe trong phiên Windows thông thường, xác nhận UI hiện đầy đủ. Trong môi trường hạn chế, cửa sổ 1160×740 được tạo, nhưng ảnh chụp cửa sổ trắng. Bản chẩn đoán tạm ghi nhận WebViewBuilder::build chưa trả về sau 14 giây. WebView2 có crash dump, Edge headless báo tiến trình GPU bị từ chối. Không xác định được nguyên nhân cuối cùng. Đã bỏ mã chẩn đoán khỏi bản giao.
+2. Chạy `cargo test --release paired_bridge -- --ignored` ngoài môi trường chặn loopback. Kết nối thật đến 127.0.0.1 gặp Windows 10013. Thử ghép nối, gửi tải, nút nổi và luồng đổi tab trên trình duyệt thật.
+3. Thử video công khai được phép tải trên TikTok, Facebook Reels, YouTube Shorts, HLS/DASH và trang có iframe. Đến đây mới kiểm tra quy tắc nhận diện, công cụ cục bộ và HTTP. Không cam kết hỗ trợ mọi nguồn, đặc biệt nội dung riêng tư, DRM, link hết hạn hoặc nguồn cần cookie.
+4. Nếu phát hành rộng, rà soát giấy phép các công cụ đóng gói và ký số. Bản hiện tại là portable dùng thử, chưa ký số.

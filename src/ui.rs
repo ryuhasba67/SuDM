@@ -1,0 +1,1101 @@
+use crate::{
+    category::{self, Category},
+    icons::glyph,
+    manager::{Input, Job, Settings, Shared, Status},
+    notice,
+};
+use Status::*;
+use egui::*;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+mod dialog;
+mod preferences;
+const MENU: [(&str, &str); 13] = [
+    ("layers", "Tất cả lượt tải"),
+    ("download", "Đang tải"),
+    ("clock-3", "Đang chờ"),
+    ("circle-pause", "Tạm dừng"),
+    ("circle-check", "Hoàn tất"),
+    ("circle-exclamation-point", "Lỗi"),
+    ("film", "Video"),
+    ("file-music", "Âm thanh"),
+    ("image", "Hình ảnh"),
+    ("file-text", "Tài liệu"),
+    ("file-archive", "Tệp nén"),
+    ("app-window", "Chương trình"),
+    ("box", "Khác"),
+];
+type C = Color32;
+#[derive(Clone, Copy)]
+struct Palette {
+    bg: C,
+    side: C,
+    card: C,
+    raised: C,
+    line: C,
+    fg: C,
+    sub: C,
+    gold: C,
+    tint: C,
+    button: C,
+    red: C,
+    success: C,
+}
+impl Palette {
+    fn new(light: bool) -> Self {
+        let gray = C::from_gray;
+        if light {
+            Self {
+                bg: gray(245),
+                side: gray(255),
+                card: gray(255),
+                raised: gray(240),
+                line: gray(224),
+                fg: gray(28),
+                sub: gray(94),
+                gold: C::from_rgb(137, 87, 6),
+                tint: C::from_rgb(255, 241, 203),
+                button: C::from_rgb(244, 191, 75),
+                red: C::from_rgb(175, 55, 50),
+                success: C::from_rgb(18, 112, 79),
+            }
+        } else {
+            Self {
+                bg: gray(15),
+                side: gray(22),
+                card: gray(25),
+                raised: gray(34),
+                line: gray(47),
+                fg: gray(242),
+                sub: gray(166),
+                gold: C::from_rgb(243, 199, 108),
+                tint: C::from_rgb(55, 45, 26),
+                button: C::from_rgb(248, 201, 99),
+                red: C::from_rgb(248, 143, 126),
+                success: C::from_rgb(109, 207, 164),
+            }
+        }
+    }
+}
+fn font(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("strong".into()))
+}
+fn sym(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("lucide".into()))
+}
+fn mark(p: &Painter, pos: Pos2, key: &str, size: f32, col: C) {
+    p.text(pos, Align2::CENTER_CENTER, glyph(key), sym(size), col);
+}
+fn text(p: &Painter, pos: Pos2, s: impl ToString, f: FontId, col: C) {
+    p.text(pos, Align2::LEFT_CENTER, s.to_string(), f, col);
+}
+fn clipped(p: &Painter, r: Rect, s: &str, f: FontId, col: C) {
+    let mut job = egui::text::LayoutJob::simple_singleline(s.into(), f, col);
+    job.wrap.max_width = r.width().max(5.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = p.layout_job(job);
+    p.galley(
+        pos2(r.left(), r.center().y - galley.size().y / 2.),
+        galley,
+        col,
+    );
+}
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+fn child(ui: &mut Ui, r: Rect, id: impl std::hash::Hash) -> Ui {
+    ui.new_child(
+        UiBuilder::new()
+            .id_salt(id)
+            .max_rect(r)
+            .layout(Layout::top_down(Align::Min)),
+    )
+}
+fn box_bg(ui: &Ui, r: Rect, c: Palette) {
+    ui.painter().rect(
+        r,
+        12.,
+        c.card,
+        Stroke::new(1_f32, c.line),
+        StrokeKind::Inside,
+    );
+}
+fn chip(ui: &Ui, r: Rect, key: &str, title: &str, primary: bool, c: Palette) -> Response {
+    let response = ui
+        .interact(
+            r,
+            ui.id().with((key, title, r.min.x as i32, r.min.y as i32)),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let hot = response.hovered();
+    let fg = if primary {
+        C::from_gray(24)
+    } else if hot {
+        c.gold
+    } else {
+        c.fg
+    };
+    let fill = if primary {
+        if hot {
+            C::from_rgb(255, 218, 142)
+        } else {
+            c.button
+        }
+    } else if hot {
+        c.tint
+    } else {
+        c.raised
+    };
+    let p = ui.painter();
+    if primary || !title.is_empty() || hot {
+        p.rect_filled(r, 8., fill);
+    }
+    if title.is_empty() {
+        mark(p, r.center(), key, 17., if hot { c.gold } else { c.sub })
+    } else {
+        let label = p.layout_no_wrap(title.into(), bold(13.), fg);
+        let x = r.center().x - (label.size().x + if key.is_empty() { 0. } else { 24. }) / 2.;
+        if !key.is_empty() {
+            mark(
+                p,
+                pos2(x + 8., r.center().y),
+                key,
+                16.,
+                if primary { fg } else { c.gold },
+            );
+        }
+        p.galley(
+            pos2(
+                x + if key.is_empty() { 0. } else { 24. },
+                r.center().y - label.size().y / 2.,
+            ),
+            label,
+            fg,
+        );
+    }
+    response
+}
+fn tool(ui: &Ui, r: Rect, key: &str, tip: &str, c: Palette) -> bool {
+    chip(ui, r, key, "", false, c).on_hover_text(tip).clicked()
+}
+fn bar(ui: &Ui, r: Rect, f: f32, c: Palette) {
+    let p = ui.painter();
+    p.rect_filled(r, 4., c.line);
+    if f > 0. {
+        p.rect_filled(
+            rect(r.left(), r.top(), r.width() * f.min(1.), r.height()),
+            4.,
+            c.gold,
+        );
+    }
+}
+fn bytes(n: u64) -> String {
+    let mut val = n as f64;
+    for unit in ["B", "KB", "MB", "GB", "TB", "PB"] {
+        if val < 1024. {
+            return if unit == "B" {
+                format!("{n} B")
+            } else {
+                format!("{val:.1} {unit}")
+            };
+        }
+        val /= 1024.;
+    }
+    format!("{n} B")
+}
+fn pct(j: &Job) -> f32 {
+    if j.status == Done {
+        1.
+    } else if j.total == 0 {
+        0.
+    } else {
+        (j.bytes as f32 / j.total as f32).min(1.)
+    }
+}
+fn status(j: &Job) -> usize {
+    match j.status {
+        Running => 1,
+        Queued => 2,
+        Paused | Pausing => 3,
+        Done => 4,
+        Error => 5,
+    }
+}
+fn kind(j: &Job) -> usize {
+    let n = j.name.to_lowercase();
+    let ext = n.rsplit('.').next().unwrap_or_default();
+    for (i, list) in [
+        "mp4 webm mkv avi mov m4v flv ts mpg mpeg wmv ogv m3u8 mpd",
+        "mp3 wav flac m4a ogg opus aac wma aiff",
+        "jpg jpeg png webp gif svg bmp avif tif tiff heif heic ico psd raw dng jxl",
+        "pdf doc docx xls xlsx ppt pptx csv txt epub md rtf odt",
+        "zip rar 7z gz tar tgz bz bz2 xz zst",
+        "exe msi msix appx apk dmg deb rpm iso pkg",
+    ]
+    .iter()
+    .enumerate()
+    {
+        if list.split_whitespace().any(|e| e == ext) {
+            return 6 + i;
+        }
+    }
+    if j.media { 6 } else { 12 }
+}
+#[derive(Clone)]
+enum Dialog {
+    Add,
+    Detail(String),
+    Connect,
+    Remove(String),
+    Category(usize),
+    DeleteCategory(usize),
+    Reset,
+}
+pub struct Desktop {
+    pub manager: Shared,
+    pub standalone: bool,
+    pub dialog_height: f32,
+    pub dialog_max: f32,
+    pub inline_prompts: bool,
+    pub exiting: bool,
+    online: bool,
+    available: bool,
+    logo: TextureHandle,
+    light: Option<bool>,
+    filter: usize,
+    query: String,
+    sort: u8,
+    modal: Option<Dialog>,
+    browser: Option<Input>,
+    url: String,
+    mode: usize,
+    lane_limit: usize,
+    choice: Option<usize>,
+    expanded: bool,
+    draft: Option<Settings>,
+    page: usize,
+    edit: Category,
+    edit_folder: String,
+    message: String,
+    trace: Vec<u64>,
+    tick: Instant,
+}
+impl Desktop {
+    pub fn new(ctx: &Context, manager: Shared, online: bool) -> Self {
+        let mut defs = FontDefinitions::default();
+        let fonts =
+            PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
+        for (k, file) in [("normal", "segoeui.ttf"), ("strong", "seguisb.ttf")] {
+            if let Ok(b) = std::fs::read(fonts.join(file)) {
+                defs.font_data
+                    .insert(k.into(), FontData::from_owned(b).into());
+            }
+        }
+        if defs.font_data.contains_key("normal") {
+            defs.families
+                .get_mut(&FontFamily::Proportional)
+                .unwrap()
+                .insert(0, "normal".into())
+        }
+        let mut strong = defs.families[&FontFamily::Proportional].clone();
+        if defs.font_data.contains_key("strong") {
+            strong.insert(0, "strong".into())
+        }
+        defs.families
+            .insert(FontFamily::Name("strong".into()), strong);
+        defs.font_data.insert(
+            "lucide".into(),
+            FontData::from_static(include_bytes!("../assets/lucide.ttf")).into(),
+        );
+        defs.families
+            .insert(FontFamily::Name("lucide".into()), vec!["lucide".into()]);
+        ctx.set_fonts(defs);
+        let logo = ctx.load_texture(
+            "SuDM",
+            ColorImage::from_rgba_unmultiplied([64, 64], crate::native::MARK),
+            TextureOptions::LINEAR,
+        );
+        Self {
+            manager,
+            standalone: false,
+            dialog_height: 490.,
+            dialog_max: 660.,
+            inline_prompts: false,
+            online,
+            available: crate::media::ready(),
+            logo,
+            light: None,
+            exiting: false,
+            filter: 0,
+            query: String::new(),
+            sort: 0,
+            modal: None,
+            browser: None,
+            url: String::new(),
+            mode: 0,
+            lane_limit: 8,
+            choice: None,
+            expanded: false,
+            draft: None,
+            page: 0,
+            edit: Category::default(),
+            edit_folder: String::new(),
+            message: String::new(),
+            trace: vec![0; 60],
+            tick: Instant::now(),
+        }
+    }
+    pub fn close(&mut self) {
+        self.exiting = true;
+        self.modal = None;
+        let mut m = self.manager.lock().unwrap();
+        m.closing = true;
+        let _ = m.action("pause", "");
+    }
+    fn result(&mut self, r: anyhow::Result<()>) -> bool {
+        match r {
+            Ok(()) => true,
+            Err(e) => {
+                self.message = format!("{e:#}");
+                false
+            }
+        }
+    }
+    fn act(&mut self, cmd: &str, id: &str) {
+        let r = self.manager.lock().unwrap().action(cmd, id);
+        self.result(r);
+    }
+    fn show(&mut self, dlg: Dialog) {
+        self.modal = Some(dlg);
+        self.message.clear()
+    }
+    fn add_dialog(&mut self) {
+        self.browser = None;
+        self.url.clear();
+        self.mode = 0;
+        self.lane_limit = self.manager.lock().unwrap().settings.lanes.clamp(1, 16);
+        self.choice = None;
+        self.show(Dialog::Add)
+    }
+    pub fn popup_open(&self) -> bool {
+        self.modal.is_some()
+    }
+    pub fn popup_title(&self) -> &'static str {
+        if self.browser.is_some() {
+            "SuDM · Tải xuống từ trình duyệt"
+        } else {
+            "SuDM · Chi tiết lượt tải"
+        }
+    }
+    pub fn frame(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if (self.standalone || self.inline_prompts)
+            && !self.exiting
+            && matches!(self.modal, None | Some(Dialog::Detail(_)))
+        {
+            let prompt = self.manager.lock().unwrap().prompts.pop_front();
+            if let Some(input) = prompt {
+                self.add_dialog();
+                self.mode = match input.mode.as_str() {
+                    "media" => 2,
+                    "direct" => 1,
+                    _ => 0,
+                };
+                self.url = input.url.clone();
+                self.browser = Some(input);
+            }
+        }
+        let (settings, jobs, warning) = {
+            let mut m = self.manager.lock().unwrap();
+            if !self.standalone && self.modal.is_none() && self.draft.is_none() && !self.exiting {
+                self.modal = m.pending.take().map(Dialog::Detail);
+            }
+            (
+                m.settings.clone(),
+                m.jobs.clone(),
+                if self.standalone {
+                    String::new()
+                } else {
+                    std::mem::take(&mut m.warning)
+                },
+            )
+        };
+        if !warning.is_empty() {
+            self.message = warning;
+        }
+        let c = Palette::new(settings.light);
+        if self.light != Some(settings.light) {
+            self.light = Some(settings.light);
+            let mut vis = if settings.light {
+                Visuals::light()
+            } else {
+                Visuals::dark()
+            };
+            vis.panel_fill = c.bg;
+            vis.window_fill = c.side;
+            vis.extreme_bg_color = c.bg;
+            vis.override_text_color = Some(c.fg);
+            vis.selection.bg_fill = c.tint;
+            vis.selection.stroke = Stroke::new(1_f32, c.gold);
+            vis.widgets.inactive.weak_bg_fill = c.raised;
+            vis.widgets.inactive.bg_fill = c.raised;
+            vis.widgets.hovered.weak_bg_fill = c.tint;
+            vis.widgets.hovered.bg_stroke = Stroke::new(1_f32, c.gold);
+            vis.widgets.active.bg_stroke = Stroke::new(1_f32, c.gold);
+            vis.window_stroke = Stroke::new(1_f32, c.line);
+            vis.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, c.line);
+            for w in [
+                &mut vis.widgets.active,
+                &mut vis.widgets.hovered,
+                &mut vis.widgets.inactive,
+            ] {
+                w.corner_radius = 6.into();
+            }
+            ctx.set_visuals(vis);
+            ctx.global_style_mut(|s| {
+                s.spacing.interact_size.y = 30.;
+                s.spacing.button_padding = vec2(10., 5.);
+                s.spacing.item_spacing = vec2(8., 6.);
+                s.text_styles.insert(TextStyle::Body, font(14.));
+                s.text_styles.insert(TextStyle::Button, font(13.));
+            });
+        }
+        if self.standalone {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(c.side))
+                .show_inside(ui, |_| {});
+            if let Some(dlg) = self.modal.clone() {
+                self.dialog(&ctx, dlg, c, &settings, &jobs);
+            }
+            return;
+        }
+        if self.modal.is_none() && self.draft.is_none() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::N)) {
+                self.add_dialog()
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F)) {
+                ctx.memory_mut(|m| m.request_focus(Id::new("query")))
+            }
+        }
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(c.bg))
+            .show_inside(ui, |ui| {
+                let r = ui.max_rect();
+                if let Some(mut draft) = self.draft.take() {
+                    if self.settings(ui, r, c, &mut draft) {
+                        self.draft = Some(draft)
+                    }
+                } else {
+                    self.home(ui, r, c, &settings, &jobs)
+                }
+            });
+        if let Some(dlg) = self.modal.clone() {
+            self.dialog(&ctx, dlg, c, &settings, &jobs)
+        } else if !self.message.is_empty() || self.exiting {
+            let msg = if self.exiting {
+                "Đang tạm dừng các lượt tải…"
+            } else {
+                &self.message
+            };
+            let mut dismiss = false;
+            Area::new("notice".into())
+                .anchor(Align2::CENTER_BOTTOM, [0., -18.])
+                .order(Order::Foreground)
+                .show(&ctx, |ui| {
+                    Frame::new()
+                        .fill(c.raised)
+                        .corner_radius(10)
+                        .inner_margin(12)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.set_max_width(620.);
+                                ui.label(msg);
+                                dismiss = ui.button("Đóng").clicked();
+                            });
+                        });
+                });
+            if dismiss {
+                self.message.clear()
+            }
+        }
+    }
+    fn home(&mut self, ui: &mut Ui, r: Rect, c: Palette, s: &Settings, jobs: &[Job]) {
+        let w = r.width();
+        let h = r.height();
+        let rail = if w < 1000. { 200. } else { 222. };
+        let x = rail + 24.;
+        let end = w - 24.;
+        let p = ui.painter().clone();
+        p.rect_filled(rect(0., 0., rail, h), 0., c.side);
+        p.vline(rail, 0.0..=h, Stroke::new(1_f32, c.line));
+        p.image(
+            self.logo.id(),
+            rect(21., 21., 44., 44.),
+            rect(0., 0., 1., 1.),
+            C::WHITE,
+        );
+        text(&p, pos2(76., 31.), "SuDM", bold(24.), c.fg);
+        text(&p, pos2(76., 54.), "Su Download Manager", font(11.5), c.sub);
+        if chip(
+            ui,
+            rect(16., 85., rail - 32., 41.),
+            "plus",
+            "Thêm liên kết",
+            true,
+            c,
+        )
+        .clicked()
+        {
+            self.add_dialog()
+        }
+        let mut counts = [0usize; 13];
+        counts[0] = jobs.len();
+        for j in jobs {
+            counts[status(j)] += 1;
+            counts[kind(j)] += 1;
+        }
+        let mut nav = child(ui, rect(10., 144., rail - 20., h - 244.), "nav");
+        ScrollArea::vertical()
+            .id_salt("filters")
+            .show(&mut nav, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.;
+                for (i, (icon, title)) in MENU.iter().enumerate() {
+                    if i == 0 || i == 6 {
+                        if i == 6 {
+                            ui.add_space(10.)
+                        }
+                        let (a, _) = ui.allocate_exact_size(vec2(140., 24.), Sense::hover());
+                        text(
+                            ui.painter(),
+                            a.left_center() + vec2(14., 0.),
+                            if i == 0 { "QUẢN LÝ" } else { "LOẠI TỆP" },
+                            bold(11.),
+                            c.sub,
+                        );
+                    }
+                    let (a, resp) = ui.allocate_exact_size(
+                        vec2(rail - 25., ((h - 322.) / 13.).clamp(27., 37.)),
+                        Sense::click(),
+                    );
+                    let sel = i == self.filter;
+                    let color = if sel {
+                        c.gold
+                    } else if resp.hovered() {
+                        c.fg
+                    } else {
+                        c.sub
+                    };
+                    if sel || resp.hovered() {
+                        ui.painter()
+                            .rect_filled(a, 8., if sel { c.tint } else { c.raised });
+                    }
+                    mark(
+                        ui.painter(),
+                        a.left_center() + vec2(22., 0.),
+                        icon,
+                        17.,
+                        color,
+                    );
+                    text(
+                        ui.painter(),
+                        a.left_center() + vec2(43., 0.),
+                        title,
+                        if sel { bold(14.) } else { font(14.) },
+                        color,
+                    );
+                    if counts[i] > 0 || i == 0 {
+                        ui.painter().text(
+                            a.right_center() - vec2(13., 0.),
+                            Align2::RIGHT_CENTER,
+                            counts[i],
+                            font(12.),
+                            color,
+                        );
+                    }
+                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        self.filter = i;
+                    }
+                }
+            });
+        p.hline(18.0..=rail - 18., h - 96., Stroke::new(1_f32, c.line));
+        for (idx, icon, name) in [
+            (0, "puzzle", "Tiện ích trình duyệt"),
+            (1, "settings", "Cài đặt"),
+        ] {
+            let a = rect(12., h - 86. + idx as f32 * 38., rail - 24., 36.);
+            let resp = ui
+                .interact(a, ui.id().with(icon), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if resp.hovered() {
+                p.rect_filled(a, 7., c.raised);
+            }
+            mark(&p, a.left_center() + vec2(20., 0.), icon, 17., c.gold);
+            text(&p, a.left_center() + vec2(42., 0.), name, font(13.5), c.fg);
+            if resp.clicked() {
+                if idx == 0 {
+                    self.show(Dialog::Connect)
+                } else {
+                    self.page = 0;
+                    self.draft = Some(s.clone())
+                }
+            }
+        }
+        text(&p, pos2(x, 40.), MENU[self.filter].1, bold(25.), c.fg);
+        let sw = (w * 0.245).clamp(200., 320.);
+        let search = rect(end - sw - 47., 22., sw, 36.);
+        p.rect_filled(search, 8., c.card);
+        mark(
+            &p,
+            search.left_center() + vec2(17., 0.),
+            "search",
+            16.,
+            c.sub,
+        );
+        ui.place(
+            rect(
+                search.left() + 31.,
+                search.top() + 7.,
+                search.width() - 68.,
+                26.,
+            ),
+            TextEdit::singleline(&mut self.query)
+                .id(Id::new("query"))
+                .frame(Frame::NONE)
+                .hint_text("Tìm kiếm tệp")
+                .margin(Margin::symmetric(2, 4)),
+        );
+        if self.query.is_empty() {
+            let shortcut = rect(search.right() - 53., search.top() + 7., 44., 22.);
+            p.rect_filled(shortcut, 5., c.raised);
+            p.text(
+                shortcut.center(),
+                Align2::CENTER_CENTER,
+                "Ctrl F",
+                font(11.),
+                c.sub,
+            );
+        } else if tool(
+            ui,
+            rect(search.right() - 32., 25., 28., 30.),
+            "x",
+            "Xóa tìm kiếm",
+            c,
+        ) {
+            self.query.clear();
+        }
+        if tool(
+            ui,
+            rect(end - 36., 22., 36., 36.),
+            if s.light { "moon" } else { "sun" },
+            "Đổi giao diện",
+            c,
+        ) {
+            let mut cfg = s.clone();
+            cfg.light = !s.light;
+            let result = self.manager.lock().unwrap().configure(cfg);
+            self.result(result);
+        }
+        for (offset, width, icon, title, action, enabled) in [
+            (
+                0.,
+                143.,
+                "play",
+                "Tiếp tục tất cả",
+                "resume",
+                jobs.iter().any(|j| matches!(j.status, Paused | Error)),
+            ),
+            (
+                151.,
+                156.,
+                "pause",
+                "Tạm dừng tất cả",
+                "pause",
+                jobs.iter().any(|j| matches!(j.status, Running | Queued)),
+            ),
+        ] {
+            let area = rect(x + offset, 80., width, 34.);
+            let mut button = child(ui, area, action);
+            if !enabled {
+                button.disable();
+            }
+            if chip(&mut button, area, icon, title, false, c).clicked() {
+                self.act(action, "")
+            }
+        }
+        if tool(
+            ui,
+            rect(end - 77., 80., 34., 34.),
+            "folder-open",
+            "Mở thư mục tải",
+            c,
+        ) {
+            self.result(notice::folder(&s.folder));
+        }
+        if tool(
+            ui,
+            rect(end - 36., 80., 34., 34.),
+            "brush-cleaning",
+            "Xóa lịch sử hoàn tất",
+            c,
+        ) {
+            self.show(Dialog::Remove(String::new()))
+        }
+        let table = rect(x, 130., end - x, h - 252.);
+        box_bg(ui, table, c);
+        let query = self.query.trim().to_lowercase();
+        let mut visible: Vec<_> = jobs
+            .iter()
+            .filter(|j| self.filter == 0 || status(j) == self.filter || kind(j) == self.filter)
+            .filter(|j| {
+                query.is_empty()
+                    || j.name.to_lowercase().contains(&query)
+                    || j.url.to_lowercase().contains(&query)
+            })
+            .collect();
+        if self.sort > 0 {
+            visible.sort_by_key(|j| j.name.to_lowercase());
+            if self.sort == 2 {
+                visible.reverse()
+            }
+        }
+        let speed_x = end - 202.;
+        let size_x = speed_x - (table.width() * 0.12).clamp(85., 118.);
+        let cols = [
+            x + 18.,
+            size_x - (table.width() * 0.21).clamp(140., 210.),
+            size_x,
+            speed_x,
+        ];
+        for (i, title) in ["Tên tệp", "Trạng thái", "Kích thước", "Tốc độ"]
+            .iter()
+            .enumerate()
+        {
+            text(&p, pos2(cols[i], 151.), title, bold(12.), c.sub)
+        }
+        if tool(
+            ui,
+            rect(x + 66., 136., 28., 30.),
+            ["arrow-down-up", "arrow-up", "arrow-down"][self.sort as usize],
+            [
+                "Sắp xếp từ A đến Z",
+                "Sắp xếp từ Z đến A",
+                "Theo thứ tự thêm",
+            ][self.sort as usize],
+            c,
+        ) {
+            self.sort = (self.sort + 1) % 3;
+        }
+        p.hline(x..=end, 172., Stroke::new(1_f32, c.line));
+        let list = rect(x + 1., 173., end - x - 2., table.bottom() - 174.);
+        if visible.is_empty() {
+            let mid = list.center();
+            let filtered = self.filter != 0 || !query.is_empty();
+            p.circle_filled(mid - vec2(0., 58.), 42., c.tint);
+            mark(
+                &p,
+                mid - vec2(0., 58.),
+                if filtered { "search" } else { "download" },
+                39.,
+                c.gold,
+            );
+            p.text(
+                mid + vec2(0., 14.),
+                Align2::CENTER_CENTER,
+                if !filtered {
+                    "Chưa có lượt tải nào"
+                } else {
+                    "Không tìm thấy tệp"
+                },
+                bold(20.),
+                c.fg,
+            );
+            p.text(
+                mid + vec2(0., 44.),
+                Align2::CENTER_CENTER,
+                if filtered {
+                    "Thử từ khóa khác hoặc xem tất cả lượt tải."
+                } else {
+                    "Dán liên kết hoặc chọn tệp từ tiện ích trình duyệt."
+                },
+                font(14.),
+                c.sub,
+            );
+            if chip(
+                ui,
+                Rect::from_center_size(mid + vec2(0., 90.), vec2(164., 37.)),
+                if filtered { "layers" } else { "plus" },
+                if filtered {
+                    "Tất cả lượt tải"
+                } else {
+                    "Thêm liên kết"
+                },
+                false,
+                c,
+            )
+            .clicked()
+            {
+                if filtered {
+                    self.query.clear();
+                    self.filter = 0;
+                } else {
+                    self.add_dialog()
+                }
+            }
+        } else {
+            let mut rows = child(ui, list, "rows");
+            rows.spacing_mut().item_spacing.y = 0.;
+            ScrollArea::vertical()
+                .id_salt(("list", self.filter))
+                .show_rows(&mut rows, 68., visible.len(), |ui, range| {
+                    for i in range {
+                        let job = visible[i];
+                        let (a, _) =
+                            ui.allocate_exact_size(vec2(list.width() - 6., 68.), Sense::hover());
+                        self.row(ui, a, c, cols, job);
+                    }
+                });
+        }
+        let speed = jobs.iter().map(|j| j.speed).sum::<u64>();
+        if self.tick.elapsed() >= Duration::from_secs(1) {
+            self.trace.rotate_left(1);
+            self.trace[59] = speed;
+            self.tick = Instant::now()
+        }
+        box_bg(ui, rect(x, h - 105., end - x, 81.), c);
+        for (xx, ic, label, val) in [
+            (
+                x + 20.,
+                "gauge",
+                "Tốc độ tải xuống",
+                format!("{}/s", bytes(speed)),
+            ),
+            (
+                end - 238.,
+                "download",
+                "Đang tải",
+                format!("{} / {}", counts[1], s.parallel),
+            ),
+            (
+                end - 108.,
+                "circle-check",
+                "Hoàn tất",
+                counts[4].to_string(),
+            ),
+        ] {
+            mark(&p, pos2(xx + 7., h - 80.), ic, 15., c.gold);
+            text(&p, pos2(xx + 23., h - 80.), label, font(12.), c.sub);
+            text(&p, pos2(xx, h - 52.), val, bold(19.), c.fg);
+        }
+        let peak = *self.trace.iter().max().unwrap() as f32;
+        for xx in [end - 260., end - 130.] {
+            p.vline(xx, h - 87. ..=h - 42., Stroke::new(1_f32, c.line));
+        }
+        if peak == 0. {
+            p.hline(x + 180. ..=end - 284., h - 64., Stroke::new(1_f32, c.line));
+            return;
+        }
+        let points = self
+            .trace
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                pos2(
+                    x + 180. + (end - x - 460.) * i as f32 / 59.,
+                    h - 44. - 40. * (*v as f32 / peak),
+                )
+            })
+            .collect();
+        p.add(Shape::line(points, Stroke::new(1.6_f32, c.gold)));
+    }
+    fn row(&mut self, ui: &mut Ui, a: Rect, c: Palette, cols: [f32; 4], j: &Job) {
+        let p = ui.painter();
+        let y = a.center().y;
+        let resp = ui
+            .interact(
+                rect(a.left(), a.top(), a.width() - 110., a.height()),
+                ui.id().with(&j.id),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if resp.hovered() {
+            p.rect_filled(a, 4., c.raised);
+        }
+        if resp.clicked() {
+            self.show(Dialog::Detail(j.id.clone()))
+        }
+        p.hline(a.x_range(), a.bottom(), Stroke::new(1_f32, c.line));
+        let file_kind = kind(j);
+        let accent = match file_kind {
+            6 => C::from_rgb(178, 142, 238),
+            7 => C::from_rgb(222, 133, 175),
+            8 => C::from_rgb(82, 173, 195),
+            9 => C::from_rgb(116, 157, 231),
+            _ => c.gold,
+        };
+        p.rect_filled(
+            rect(cols[0], y - 18., 36., 36.),
+            9.,
+            accent.gamma_multiply(0.14),
+        );
+        mark(p, pos2(cols[0] + 18., y), MENU[file_kind].0, 19., accent);
+        let left = cols[0] + 46.;
+        let width = cols[1] - left - 16.;
+        let name = rect(left, y - 22., width, 24.);
+        let full = p.layout_no_wrap(j.name.clone(), bold(14.), c.fg);
+        if full.size().x <= width {
+            p.galley(
+                name.left_center() - vec2(0., full.size().y / 2.),
+                full,
+                c.fg,
+            );
+        } else {
+            // Keep the last few characters as well as the extension to distinguish similar files.
+            let stem = j
+                .name
+                .rsplit_once('.')
+                .filter(|(_, ext)| ext.len() <= 10)
+                .map_or(j.name.as_str(), |(stem, _)| stem);
+            let split_at = stem
+                .char_indices()
+                .rev()
+                .nth(4)
+                .map_or(stem.len(), |(i, _)| i);
+            let (prefix, suffix) = j.name.split_at(split_at);
+            let tail = p.layout_no_wrap(suffix.into(), bold(14.), c.fg);
+            let split = name.right() - tail.size().x;
+            clipped(p, name.with_max_x(split), prefix, bold(14.), c.fg);
+            p.galley(
+                pos2(split, name.center().y - tail.size().y / 2.),
+                tail,
+                c.fg,
+            );
+            if resp.hovered() && ui.rect_contains_pointer(name) {
+                resp.on_hover_text(&j.name);
+            }
+        }
+        let sub = if !j.error.is_empty() {
+            j.error.clone()
+        } else if !j.category.is_empty() {
+            j.category.clone()
+        } else {
+            crate::manager::parse_url(&j.url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_default()
+        };
+        clipped(
+            p,
+            rect(left, y + 1., width, 20.),
+            &sub,
+            font(12.),
+            if j.status == Error { c.red } else { c.sub },
+        );
+        if j.status == Done {
+            mark(p, pos2(cols[1] + 8., y), "circle-check", 16., c.success);
+            text(p, pos2(cols[1] + 22., y), "Hoàn tất", bold(12.5), c.success);
+        } else {
+            let color = match j.status {
+                Error => c.red,
+                Running => c.gold,
+                _ => c.sub,
+            };
+            let prog = cols[2] - cols[1] - 20.;
+            let label = if j.status == Pausing {
+                "Đang dừng"
+            } else {
+                MENU[status(j)].1
+            };
+            text(p, pos2(cols[1], y - 9.), label, font(12.), color);
+            if j.total > 0 {
+                p.text(
+                    pos2(cols[1] + prog, y - 9.),
+                    Align2::RIGHT_CENTER,
+                    format!("{:.0}%", pct(j) * 100.),
+                    font(12.),
+                    c.sub,
+                );
+            }
+            bar(
+                ui,
+                rect(cols[1], y + 7., prog, 5.),
+                pct(j),
+                Palette { gold: color, ..c },
+            );
+        }
+        text(
+            p,
+            pos2(cols[2], y),
+            if j.total > 0 {
+                bytes(j.total)
+            } else {
+                "—".into()
+            },
+            font(13.),
+            c.fg,
+        );
+        text(
+            p,
+            pos2(cols[3], y),
+            if j.speed > 0 {
+                format!("{}/s", bytes(j.speed))
+            } else {
+                "—".into()
+            },
+            font(12.5),
+            c.sub,
+        );
+        let busy = matches!(j.status, Running | Queued | Pausing);
+        let (ic, tip) = if busy {
+            ("pause", "Tạm dừng")
+        } else if j.status == Done {
+            ("external-link", "Mở tệp")
+        } else {
+            ("play", "Tiếp tục")
+        };
+        let mut actions = child(ui, a, &j.id);
+        let ui = &mut actions;
+        if tool(ui, rect(a.right() - 100., y - 16., 30., 32.), ic, tip, c) {
+            if j.status == Done {
+                self.result(notice::open(j, true));
+            } else {
+                self.act(if busy { "pause" } else { "resume" }, &j.id)
+            }
+        }
+        if tool(
+            ui,
+            rect(a.right() - 68., y - 16., 30., 32.),
+            "folder-open",
+            "Mở thư mục",
+            c,
+        ) {
+            self.result(notice::open(j, false));
+        }
+        if busy {
+            if tool(
+                ui,
+                rect(a.right() - 36., y - 16., 30., 32.),
+                "info",
+                "Chi tiết luồng",
+                c,
+            ) {
+                self.show(Dialog::Detail(j.id.clone()))
+            }
+        } else if tool(
+            ui,
+            rect(a.right() - 36., y - 16., 30., 32.),
+            "trash",
+            "Gỡ khỏi danh sách",
+            c,
+        ) {
+            self.show(Dialog::Remove(j.id.clone()))
+        }
+    }
+}
