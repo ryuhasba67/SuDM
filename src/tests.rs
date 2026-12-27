@@ -138,6 +138,7 @@ fn native_browser_dialog() -> Result<()> {
     q.settings.folder = PathBuf::from(r"D:\Downloads");
     let mut demo = input("https://cdn.example.org/42");
     demo.filename = "Khám phá Đà Nẵng · 4K.mkv".into();
+    demo.size = 845_509_827;
     demo.mode = "direct".into();
     q.prompt(demo)?;
     drop(q);
@@ -153,7 +154,7 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
         .with_header(tiny_http::Header::from_bytes("host",ADDRESS).unwrap())
         .with_header(tiny_http::Header::from_bytes("origin","chrome-extension://test").unwrap())
         .with_header(tiny_http::Header::from_bytes("x-sudm-token",token.as_str()).unwrap())
-        .with_body(r#"{"url":"https://cdn.example.org/123-456","mode":"direct","filename":"Example 01.mkv","mime":"video/x-matroska"}"#)
+        .with_body(r#"{"url":"https://cdn.example.org/123-456","mode":"direct","filename":"Example 01.mkv","mime":"video/x-matroska","size":10485760}"#)
         .into();
     assert_eq!(request(&mut req, &m).0, 202);
     assert!(m.lock().unwrap().foreground);
@@ -184,6 +185,8 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
         })
         .collect();
     assert!(labels.contains(&"Example 01.mkv"));
+    assert!(labels.contains(&"10.0 MB"));
+    assert!(labels.contains(&"Tự động (đề xuất)"));
     assert!(labels.contains(&"Tự động · Video"));
     assert!(labels.iter().any(|s| s.ends_with("\\Video")));
     assert!(m.lock().unwrap().jobs.is_empty());
@@ -201,7 +204,7 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     m.lock().unwrap().prompt(second)?;
     frame(vec![]);
     let mut out = frame(vec![]);
-    for label in ["16", "Bắt đầu tải"] {
+    for label in ["recording.mkv", "16", "Bắt đầu tải"] {
         let pos = out
             .shapes
             .iter()
@@ -220,14 +223,73 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
         };
         frame(vec![egui::Event::PointerMoved(pos), button(true)]);
         frame(vec![button(false)]);
+        if label == "recording.mkv" {
+            frame(vec![
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                },
+                egui::Event::Paste("Video tự chọn.mkv".into()),
+            ]);
+        }
         out = frame(vec![]);
     }
     let q = m.lock().unwrap();
     assert_eq!(q.jobs[0].lane_limit, Some(16));
+    assert_eq!(q.jobs[0].name, "Video tự chọn.mkv");
     assert_eq!(q.settings.lanes, 8);
     assert_eq!(q.jobs[0].category, "Video");
     drop(q);
     assert_eq!(tmp.queue().lock().unwrap().jobs[0].lane_limit, Some(16));
+    Ok(())
+}
+#[test]
+fn custom_download_name_survives_headers_reload_and_publish() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut direct = input("https://example.org/server.bin");
+    direct.custom_name = Some("Bản vẽ.pdf".into());
+    let mut q = m.lock().unwrap();
+    q.add(direct)?;
+    q.jobs[0].set_name("server.zip".into());
+    assert_eq!(q.jobs[0].name, "Bản vẽ.pdf");
+    q.save()?;
+    drop(q);
+    let reloaded = tmp.queue();
+    let mut q = reloaded.lock().unwrap();
+    let j = &q.jobs[0];
+    assert_eq!(j.folder, tmp.0.join("Documents"));
+    fs::create_dir_all(j.work())?;
+    fs::create_dir_all(&j.folder)?;
+    fs::write(j.folder.join("Bản vẽ.pdf"), "old")?;
+    let part = j.work().join("0");
+    fs::write(&part, "new")?;
+    let (name, _, _, _) = manager::finish(j, part, "server.zip")?;
+    assert_eq!(name, "Bản vẽ (1).pdf");
+    assert_eq!(fs::read(j.folder.join("Bản vẽ.pdf"))?, b"old");
+    let mut video = input("https://example.org/embed/v/test");
+    video.custom_name = Some("Kỳ nghỉ.mp4".into());
+    q.add(video)?;
+    let job = &mut q.jobs[0];
+    assert!(job.media);
+    job.set_name("server.webm".into());
+    assert_eq!(job.name, "Kỳ nghỉ.webm");
+    let mut bad = input("https://example.org/unsafe");
+    for name in [
+        "",
+        "..",
+        "CON.pdf",
+        "../unsafe",
+        "C:\\file",
+        "a/b",
+        "bad|name",
+    ] {
+        bad.custom_name = Some(name.into());
+        assert!(q.add(bad.clone()).is_err());
+    }
     Ok(())
 }
 #[test]
@@ -370,6 +432,8 @@ fn https_download() -> Result<()> {
         ),
         ("https://index.crates.io/config.json", 1, ""),
     ] {
+        let info = direct::inspect(&input(url), false)?;
+        assert!(info.size.is_some_and(|s| s > 0));
         m.lock().unwrap().add(input(url))?;
         let j = m.lock().unwrap().jobs[0].clone();
         fs::create_dir_all(j.work())?;
@@ -463,6 +527,8 @@ fn media_fixture() -> Result<()> {
         .unwrap()
         .to_string();
     fs::create_dir_all(job.work())?;
+    let meta = media::inspect(&job.url, false, 0, &Default::default())?;
+    assert_eq!(meta.name, "sample.mp4");
     let (path, name) = media::download(&m, &job, 8)?;
     assert_eq!(name, "sample.mp4");
     assert_eq!(fs::read(path)?, fs::read(input_file)?);

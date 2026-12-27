@@ -12,6 +12,7 @@ use std::{
 };
 
 mod dialog;
+mod download_form;
 mod preferences;
 const MENU: [(&str, &str); 13] = [
     ("layers", "Tất cả lượt tải"),
@@ -230,7 +231,10 @@ fn status(j: &Job) -> usize {
     }
 }
 fn kind(j: &Job) -> usize {
-    let n = j.name.to_lowercase();
+    file_kind(&j.name, j.media)
+}
+fn file_kind(name: &str, media: bool) -> usize {
+    let n = name.to_lowercase();
     let ext = n.rsplit('.').next().unwrap_or_default();
     for (i, list) in [
         "mp4 webm mkv avi mov m4v flv ts mpg mpeg wmv ogv m3u8 mpd",
@@ -247,7 +251,7 @@ fn kind(j: &Job) -> usize {
             return 6 + i;
         }
     }
-    if j.media { 6 } else { 12 }
+    if media { 6 } else { 12 }
 }
 #[derive(Clone)]
 enum Dialog {
@@ -275,6 +279,8 @@ pub struct Desktop {
     sort: u8,
     modal: Option<Dialog>,
     browser: Option<Input>,
+    preview: crate::preview::Preview,
+    show_url: bool,
     url: String,
     mode: usize,
     lane_limit: usize,
@@ -339,6 +345,8 @@ impl Desktop {
             sort: 0,
             modal: None,
             browser: None,
+            preview: Default::default(),
+            show_url: false,
             url: String::new(),
             mode: 0,
             lane_limit: 8,
@@ -379,6 +387,8 @@ impl Desktop {
     }
     fn add_dialog(&mut self) {
         self.browser = None;
+        self.preview = Default::default();
+        self.show_url = false;
         self.url.clear();
         self.mode = 0;
         self.lane_limit = self.manager.lock().unwrap().settings.lanes.clamp(1, 16);
@@ -404,11 +414,6 @@ impl Desktop {
             let prompt = self.manager.lock().unwrap().prompts.pop_front();
             if let Some(input) = prompt {
                 self.add_dialog();
-                self.mode = match input.mode.as_str() {
-                    "media" => 2,
-                    "direct" => 1,
-                    _ => 0,
-                };
                 self.url = input.url.clone();
                 self.browser = Some(input);
             }
@@ -639,11 +644,15 @@ impl Desktop {
             }
             mark(&p, a.left_center() + vec2(20., 0.), icon, 17., c.gold);
             text(&p, a.left_center() + vec2(42., 0.), name, font(13.5), c.fg);
+            let update = idx == 1 && self.manager.lock().unwrap().updates.available;
+            if update {
+                p.circle_filled(a.right_center() - vec2(15., 0.), 4., c.gold);
+            }
             if resp.clicked() {
                 if idx == 0 {
                     self.show(Dialog::Connect)
                 } else {
-                    self.page = 0;
+                    self.page = if update { 4 } else { 0 };
                     self.draft = Some(s.clone())
                 }
             }

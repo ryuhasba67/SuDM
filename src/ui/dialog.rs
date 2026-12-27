@@ -194,83 +194,10 @@ impl Desktop {
                     .min_scrolled_height(content_height)
                     .max_height(content_height)
                     .show(ui, |ui| {
-                        ui.set_width(510.);
+                        ui.set_width(if matches!(dlg, Dialog::Add) { 524. } else { 510. });
                         match dlg {
                             Dialog::Add => {
-                                if let Some(input) = &self.browser
-                                    && let Ok(url) = crate::manager::parse_url(&input.url)
-                                {
-                                    ui.add(Label::new(RichText::new(input.preview(&url)).font(bold(16.)).color(c.gold)).wrap());
-                                    hint(ui, url.host_str().unwrap_or_default(), c);
-                                }
-                                ui.label("Địa chỉ tải xuống");
-                                let resp = ui.add(
-                                    TextEdit::singleline(&mut self.url)
-                                        .margin(Margin::symmetric(9, 8))
-                                        .desired_width(f32::INFINITY)
-                                        .hint_text("https://"),
-                                );
-                                if self.browser.is_none() && ui.memory(|m| m.focused().is_none()) && !resp.lost_focus() {
-                                    resp.request_focus();
-                                }
-                                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                                let modes = ["Tự động nhận diện", "Tệp trực tiếp", "Video từ trang web / HLS / DASH"];
-                                ui.add_space(6.);
-                                ui.label("Chế độ tải");
-                                ComboBox::from_id_salt("mode").width(506.).selected_text(modes[self.mode]).show_ui(ui, |ui| {
-                                    for (idx, title) in modes.iter().enumerate() {
-                                        ui.selectable_value(&mut self.mode, idx, *title);
-                                    }
-                                });
-                                ui.add_space(6.);
-                                ui.label("Danh mục");
-                                let mut input = self.browser.clone().filter(|b| b.url == self.url.trim()).unwrap_or_default();
-                                input.url = self.url.clone();
-                                input.mode = ["auto", "direct", "media"][self.mode].into();
-                                let auto = if s.automatic {
-                                    crate::manager::parse_url(self.url.trim()).ok().and_then(|url| {
-                                        let name = input.preview(&url);
-                                        s.categories.iter().find(|v| v.matches(url.as_str(), &name))
-                                    })
-                                } else {
-                                    None
-                                };
-                                let auto_label = auto.map(|v| format!("Tự động · {}", v.name));
-                                let default = auto_label.as_deref().unwrap_or(if s.automatic { "Tự động theo quy tắc" } else { "Thư mục mặc định" });
-                                let selected = match self.choice {
-                                    None => default,
-                                    Some(0) => "Không phân loại",
-                                    Some(i) => s.categories.get(i - 1).map_or(default, |x| x.name.as_str()),
-                                };
-                                ComboBox::from_id_salt("choice").width(506.).selected_text(selected).show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.choice, None, default);
-                                    ui.selectable_value(&mut self.choice, Some(0), "Không phân loại");
-                                    for (i, v) in s.categories.iter().enumerate() {
-                                        ui.selectable_value(&mut self.choice, Some(i + 1), &v.name);
-                                    }
-                                });
-                                let dest = match self.choice {
-                                    Some(i) if i > 0 => s.categories.get(i - 1).map(|v| s.folder.join(&v.folder)),
-                                    None => auto.map(|v| s.folder.join(&v.folder)),
-                                    _ => None,
-                                }
-                                .unwrap_or_else(|| s.folder.clone());
-                                hint(ui, &format!("Nơi lưu dự kiến · {}", dest.display()), c);
-                                ui.add_space(5.);
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(glyph("network")).font(sym(16.)).color(c.gold));
-                                    ui.label("Số luồng cho tệp này");
-                                    ui.spacing_mut().slider_width = 138.;
-                                    ui.add(Slider::new(&mut self.lane_limit, 1..=16));
-                                    for n in [4, 8, 16] {
-                                        ui.selectable_value(&mut self.lane_limit, n, n.to_string());
-                                    }
-                                });
-                                hint(ui, "Số luồng thực tế tùy kích thước tệp và khả năng chia phần của máy chủ.", c);
-                                input.lane_limit = Some(self.lane_limit);
-                                if !self.available {
-                                    hint(ui, "Thiếu công cụ media trong thư mục bin.", c)
-                                }
+                                let (input, enter) = self.download_form(ui, s, c);
                                 let (cancel, yes) = bottom(ui, "Bắt đầu tải", "download", c);
                                 close |= cancel;
                                 if yes || enter {
@@ -360,6 +287,7 @@ impl Desktop {
         }
         if close || response.should_close() {
             self.browser = None;
+            self.preview = Default::default();
             self.modal = next;
             self.message.clear();
         } else if (response.response.rect.center().y - ctx.content_rect().center().y).abs() > 1.0 {

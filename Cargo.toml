@@ -1,6 +1,6 @@
 [package]
 name = "sudm"
-version = "0.2.5"
+version = "0.2.8"
 edition = "2024"
 
 [dependencies]
@@ -20,6 +20,8 @@ directories = "6"
 rfd = "0.15"
 percent-encoding = "2"
 anyhow = "1"
+semver = "1"
+sha2 = "0.10"
 
 winrt-toast-reborn = "0.3.8"
 winreg = "0.55"
@@ -31,9 +33,3 @@ embed-resource = "2.5"
 [profile.release]
 strip = true
 opt-level = 2
-
-[dev-dependencies]
-sha2 = '0.10'
-
-
-

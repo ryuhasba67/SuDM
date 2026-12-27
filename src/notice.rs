@@ -88,7 +88,7 @@ pub fn open(job: &Job, file: bool) -> Result<()> {
     );
     Ok(())
 }
-fn show(shared: Shared, job: Job) -> Result<()> {
+fn register() -> Result<()> {
     let icon = std::env::current_exe()?
         .with_file_name("extension")
         .join("su128.png");
@@ -97,6 +97,38 @@ fn show(shared: Shared, job: Job) -> Result<()> {
         "Su Download Manager",
         icon.exists().then_some(icon.as_path()),
     )?;
+    Ok(())
+}
+pub fn new_version(version: &str, changes: &str, automatic: bool) -> Result<()> {
+    #[link(name = "combase", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn RoInitialize(init: u32) -> i32;
+        fn RoUninitialize();
+    }
+    ensure!(
+        unsafe { RoInitialize(1) } >= 0,
+        "Không mở được thông báo Windows."
+    );
+    let result = register().and_then(|_| {
+        let mut toast = Toast::new();
+        toast
+            .text1(format!("SuDM {} → {version}", crate::update::VERSION))
+            .text2(changes)
+            .text3(if automatic {
+                "SuDM đang tải bản mới và sẽ cài khi bạn thoát ứng dụng."
+            } else {
+                "Mở Cài đặt → Cập nhật để tải bản mới."
+            });
+        ToastManager::new(ID).show(&toast)?;
+        Ok(())
+    });
+    unsafe {
+        RoUninitialize();
+    }
+    result
+}
+fn show(shared: Shared, job: Job) -> Result<()> {
+    register()?;
     let mut toast = Toast::new();
     toast
         .text1("Tải xuống hoàn tất")

@@ -157,6 +157,9 @@ expect(
   "Take over after acknowledgment only",
 );
 expect(body.filename === "Phim thử.mkv" && body.url === url, "Filename without local path");
+expect(body.size === 41000, "Send full file length rather than partial response size");
+await take({ ...download, totalBytes: 81000 });
+expect(body.size === 81000, "Prefer current browser transfer size");
 for (status of [0, 403, 409, 500]) expect(await take() === "prompt,suggest", "Browser fallback");
 prefs.intercept = false;
 expect(await take() === "suggest", "Opt-out");

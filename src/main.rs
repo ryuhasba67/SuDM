@@ -11,8 +11,10 @@ mod category;
 mod icons;
 mod native;
 mod notice;
+mod preview;
 mod shell;
 mod ui;
+mod update;
 
 const ADDRESS: &str = "127.0.0.1:47821";
 fn request(req: &mut Request, m: &Shared) -> (u16, String) {
@@ -95,10 +97,16 @@ fn start() -> Result<()> {
         return Err(e).context("SuDM đang chạy. Hãy mở cửa sổ hiện có.");
     }
     let m = Manager::load(dir.join("queue.json"))?;
+    let failure = dir.join("update-error.txt");
+    if failure.exists() {
+        m.lock().unwrap().warning="Chưa cài được bản mới. Kiểm tra quyền ghi và đóng các công cụ đang chạy trước khi thử lại.".into();
+        let _ = fs::remove_file(failure);
+    }
     m.lock().unwrap().settings.startup = shell::starts_with_windows();
     let online = bridge(m.clone());
     manager::schedule(m.clone());
-    native::run(m, online)
+    native::run(m.clone(), online)?;
+    update::on_exit(&m, &dir.join("app.lock"))
 }
 fn main() {
     if let Err(e) = start() {

@@ -31,7 +31,7 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   const kind = classify(d.url, mime) ||
     (filename && classify("https://file.invalid/" + encodeURIComponent(filename)));
   if (!kind) return;
-  const size = Number(header("content-range").split("/")[1] || header("content-length")) || 0;
+  const size = Number(d.statusCode === 206 ? header("content-range").split("/")[1] : header("content-length")) || 0;
   if (kind === "Ảnh" && size < 30000) return;
   const entry = item(d.url, kind, size, filename, mime);
   if (!entry || entry.url.length > 4096) return;
@@ -77,6 +77,7 @@ async function send(entry, token) {
         mode: entry.mode,
         filename: entry.filename,
         mime: entry.mime,
+        size: entry.mode === "direct" && Number.isSafeInteger(entry.size) && entry.size > 0 ? entry.size : 0,
       });
     }
     const response = await fetch(base + (entry ? "/prompt" : "/status"), opts);
@@ -104,6 +105,7 @@ async function takeOver(download) {
     for (const [k, entries] of Object.entries(cache)) {
       if (!k.startsWith("tab-") || !Array.isArray(entries) || !entries.some((e) => e.url === url)) continue;
       const stored = entries.find((e) => e.url === url);
+      if (!(entry.size > 0)) entry.size = stored.size;
       if (stored.filename) {
         entry.filename = stored.filename;
         entry.name = stored.filename;
@@ -149,9 +151,10 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (msg.action === "send" || msg.action === "check") {
     (async () => {
       let entry = msg.action === "send" ? msg.entry : null;
-      if (entry && sender.tab && !entry.filename && entry.kind !== "Trang") {
+      if (entry && sender.tab && entry.mode === "direct" && (!entry.filename || !entry.size)) {
         const cached = (await list(sender.tab.id)).find((e) => e.url === entry.url);
-        if (cached) entry = { ...entry, filename: cached.filename, mime: cached.mime };
+        if (cached) entry = { ...entry, filename: entry.filename || cached.filename,
+          mime: entry.mime || cached.mime, size: entry.size || cached.size };
       }
       return send(entry, msg.token);
     })().then(respond);

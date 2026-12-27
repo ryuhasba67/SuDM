@@ -21,13 +21,16 @@ fn header<'a>(headers: &'a HeaderMap, key: HeaderName) -> &'a str {
         .unwrap_or_default()
 }
 fn name(r: &Response, j: &Job) -> String {
+    response_name(r, j.suggested_name.clone())
+}
+fn response_name(r: &Response, suggested: Option<String>) -> String {
     let disposition = r
         .headers()
         .get(CONTENT_DISPOSITION)
         .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
         .unwrap_or_default();
     let n = disposition_name(disposition)
-        .or_else(|| j.suggested_name.clone())
+        .or(suggested)
         .unwrap_or_else(|| filename(r.url()));
     with_extension(n, header(r.headers(), CONTENT_TYPE))
 }
@@ -138,6 +141,49 @@ fn valid_range(h: &HeaderMap, first: u64, end: u64, total: u64) -> bool {
         && end <= total
         && header(h, CONTENT_RANGE) == format!("bytes {first}-{}/{total}", end - 1)
 }
+#[derive(Debug)]
+pub struct MediaPage;
+impl std::fmt::Display for MediaPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Nguồn là trang web hoặc danh sách phát. Hãy chọn Tự động hoặc Video trên web.")
+    }
+}
+impl std::error::Error for MediaPage {}
+
+fn media_type(h: &HeaderMap) -> bool {
+    let mime = header(h, CONTENT_TYPE).to_ascii_lowercase();
+    mime.starts_with("text/html") || mime.contains("mpegurl") || mime.contains("dash+xml")
+}
+pub fn inspect(input: &crate::manager::Input, ipv4: bool) -> Result<crate::preview::Info> {
+    let url = parse_url(&input.url)?;
+    let mut builder = Client::builder()
+        .user_agent("SuDM/0.2 (Windows x64)")
+        .timeout(Duration::from_secs(7));
+    if ipv4 {
+        builder = builder.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+    }
+    let client = builder.build()?;
+    let r = client
+        .get(url.clone())
+        .header(RANGE, "bytes=0-1")
+        .send()?
+        .error_for_status()?;
+    if media_type(r.headers()) {
+        return Err(MediaPage.into());
+    }
+    let size = match r.status() {
+        StatusCode::PARTIAL_CONTENT => header(r.headers(), CONTENT_RANGE)
+            .strip_prefix("bytes 0-1/")
+            .and_then(|n| n.parse().ok()),
+        StatusCode::OK => r.content_length(),
+        _ => None,
+    };
+    Ok(crate::preview::Info {
+        name: response_name(&r, input.suggested(&url)),
+        size,
+        ..Default::default()
+    })
+}
 fn check_response(r: &Response) -> Result<()> {
     ensure!(
         r.status().is_success(),
@@ -148,11 +194,7 @@ fn check_response(r: &Response) -> Result<()> {
         matches!(header(r.headers(), CONTENT_ENCODING), "" | "identity"),
         "Máy chủ trả dữ liệu nén không hỗ trợ"
     );
-    let mime = header(r.headers(), CONTENT_TYPE).to_lowercase();
-    ensure!(
-        !mime.starts_with("text/html") && !mime.contains("mpegurl") && !mime.contains("dash+xml"),
-        "Đây là trang web hoặc playlist. Thêm lại với chế độ Video từ trang web."
-    );
+    ensure!(!media_type(r.headers()), MediaPage);
     Ok(())
 }
 #[derive(Serialize, Deserialize, PartialEq)]

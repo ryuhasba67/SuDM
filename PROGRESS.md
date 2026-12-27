@@ -1,5 +1,13 @@
 # Tiến độ Su Download Manager
 
+## 27/12/2026 · SuDM và tiện ích 0.2.8
+
+- Hộp thoại nhận liên kết có ô sửa tên, dung lượng, độ phân giải khi nguồn cung cấp, hai lề 22 px và nút mở địa chỉ. Tên tùy chỉnh được lưu qua lần tạm dừng, lúc đổi tên từ máy chủ và khi hoàn tất. Video dùng phần mở rộng của tệp xuất. Dò thông tin nền bằng HTTP hoặc yt-dlp theo giới hạn chất lượng. Hiển thị dấu ≈ với ước tính. Chế độ tự động giữ gợi ý của tiện ích và chuyển sang dò video khi máy chủ trả trang phát.
+- Cài đặt → Cập nhật kiểm tra bản phát hành ổn định trên GitHub sau khi mở và mỗi 6 giờ. Thông báo nêu phiên bản và thay đổi chính, có ghi chú đầy đủ trong ứng dụng. Tải nền, xác minh SHA-256 và cài khi thoát. Gói dùng danh sách tệp cố định và sao lưu để khôi phục khi lỗi. Đọc README.md và cập nhật RELEASE.md trước mỗi lần đóng gói.
+- Đã chạy `cargo fmt --check`, `cargo test --release --offline --locked` (17 đạt, 5 bỏ qua), `cargo test --release --offline --locked -- --include-ignored --skip native_browser_dialog --skip paired_bridge` (20 đạt, có tải HTTPS, video tự tạo, kiểm tra và tải bản v0.2.7 từ GitHub công khai), `cargo build --release --offline --locked`. Đạt `bin/deno.exe check --cached-only` và `bin/deno.exe run --cached-only --allow-read tools/check-ui.js`.
+- Đã chạy riêng `native_browser_dialog`, mở EXE bằng dữ liệu mẫu, xem ảnh chụp hộp thoại và cài đặt. `tools/package.ps1 -Offline` tạo gói 24 tệp, đã đối chiếu từng tệp bằng SHA-256. `tools/test-update.ps1` đạt 3 trường hợp cài thành công, sai SHA-256 và khôi phục khi khóa tệp.
+- Chưa xác nhận thông báo phiên bản trên desktop người dùng, tải video nhúng trên trang thật, ghép nối trình duyệt thật hay nâng cấp từ một Release mới hơn 0.2.8. Bản cũ cần cập nhật thủ công lần đầu. Đã xác nhận Release v0.2.7 và ZIP cũ trên GitHub.
+
 ## 27/12/2026 · Tiện ích 0.2.7 · Ứng dụng 0.2.5
 
 - Đã xem sudm-bug1.mp4. Trong giây 2–4, nút dịch từ phải sang trái trên cùng một ảnh. Bỏ cách định vị theo con trỏ và gửi lại tọa độ iframe khi chuột đi xa. Nút ưu tiên góc ngoài trên phải, trên trái, sau đó các góc ngoài còn lại. Khi hết chỗ, nút neo ở góc trong trên phải. Áp dụng chung cho ảnh, ảnh nền, video, âm thanh và video nhúng.

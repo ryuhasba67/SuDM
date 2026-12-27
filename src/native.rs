@@ -325,6 +325,29 @@ impl ApplicationHandler for Host {
         }
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if !self.app.exiting {
+            let restart = {
+                let mut m = self.app.manager.lock().unwrap();
+                if m.updates.restart
+                    && (self.popup.is_some()
+                        || !m.prompts.is_empty()
+                        || m.active() > 0
+                        || m.jobs
+                            .iter()
+                            .any(|j| j.status == crate::manager::Status::Queued))
+                {
+                    m.updates.restart = false;
+                    m.updates.status = "Đóng hộp thoại và chờ tải xong để mở lại SuDM.".into();
+                }
+                if m.updates.restart {
+                    m.closing = true;
+                }
+                m.updates.restart
+            };
+            if restart {
+                self.exit();
+            }
+        }
         match shell::take_request() {
             Some(shell::Request::Open) => self.show(),
             Some(shell::Request::Exit) => self.exit(),

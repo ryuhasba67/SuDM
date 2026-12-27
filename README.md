@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.2.5
+# Su Download Manager (SuDM) · 0.2.8
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -6,8 +6,24 @@ Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và và
 
 1. Giải nén trọn thư mục SuDM vào vị trí cố định. Mở **SuDM.exe**. Giữ hai thư mục **bin** và **extension** cạnh tệp EXE. Giao diện được vẽ trực tiếp bằng Rust, không cần WebView2.
 2. Mở **Cài đặt** để chọn nơi lưu, số luồng mỗi tệp (mặc định 8, tối đa 16), số tệp đồng thời (mặc định 3, tối đa 6) và trần độ phân giải video. Ngay trong hộp thoại thêm tệp, kéo thanh chọn 1–16 luồng hoặc bấm nhanh **4**, **8**, **16**. Số luồng này chỉ áp dụng cho một tệp và được lưu khi tạm dừng. Tệp đã tải một phần tiếp tục theo các đoạn cũ khi máy chủ cho phép.
-3. Chọn **Thêm liên kết** hoặc Ctrl+N, dán URL rồi chọn **Bắt đầu tải**. Chế độ tự động nhận dạng một số trang video và đuôi m3u8, mpd. Chọn **Video từ trang web** nếu URL là trang phát. Chọn **Tệp trực tiếp** khi có URL tệp cụ thể.
+3. Chọn **Thêm liên kết** hoặc Ctrl+N, dán URL, sửa tên tệp nếu cần rồi chọn **Bắt đầu tải**. Khi mở từ trình duyệt, bấm biểu tượng liên kết ở góc trên phải để xem hoặc sửa URL.
 4. Bấm tên tệp để xem chi tiết hoặc lỗi. Dùng Ctrl+F để tìm. Icon thư mục mở vị trí tệp. Khi đóng SuDM, các lượt tải dở được tạm dừng. Mở lại và nhấn **Tiếp tục**. Xóa khỏi danh sách sẽ giữ tệp đã hoàn tất và xóa các phần tải dở của mục đó.
+
+## Tên, dung lượng và chế độ tải
+
+SuDM dò thông tin trong nền khi bạn nhập liên kết hoặc gửi từ tiện ích. Số có dấu **≈** là ước tính. Một số nguồn phát trực tiếp hoặc chia đoạn chỉ cho biết kích thước khi tải. Bạn vẫn có thể bắt đầu khi đang dò. Tên đã sửa được giữ khi tạm dừng và tiếp tục. Với video ghép từ nhiều luồng, SuDM dùng đuôi tệp đúng với định dạng đầu ra. Tệp trùng tên được thêm số thứ tự.
+
+- **Tự động (đề xuất)** dùng thông tin từ trình duyệt và phản hồi máy chủ để chọn cách tải. Bấm dòng có biểu tượng thông tin dưới chế độ để xem giải thích.
+- **Tệp trực tiếp** lưu nguyên bản ảnh, tài liệu, tệp nén hoặc video có địa chỉ tệp riêng. Máy chủ cho phép thì SuDM chia tệp thành nhiều phần để tải song song.
+- **Video trên web** tìm video trong trang phát hoặc danh sách HLS/DASH và ghép hình với tiếng nếu cần. Mặc định lấy chất lượng tốt nhất. Đặt giới hạn tại **Cài đặt → Tải xuống**.
+
+## Cập nhật SuDM
+
+Từ 0.2.8, **Cài đặt → Cập nhật** cho phép kiểm tra thủ công hoặc tự kiểm tra lúc mở ứng dụng và mỗi 6 giờ. Thông báo Windows hiển thị phiên bản hiện tại, phiên bản mới và thay đổi chính. Mở **Xem ghi chú đầy đủ** để đọc các thay đổi. Mặc định SuDM tải gói trong nền và cài sau khi thoát hẳn. Nếu đang ở khay, chọn **Thoát SuDM** hoặc dùng **Cài và mở lại SuDM** khi hết lượt tải. Sau khi cập nhật, tải lại tiện ích đã giải nén và làm mới tab trình duyệt.
+
+SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
+
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Chỉ đẩy commit hoặc tag chưa kích hoạt cập nhật. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
 
 ## Tiến độ và thông báo
 
@@ -35,7 +51,7 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng 0.2.5 và tiện ích 0.2.7** đi kèm trong bản này. Nếu đã dùng ứng dụng 0.2.5, chỉ cần tải lại tiện ích trong trang quản lý và làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.2.8** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
 
 1. Giữ SuDM đang chạy. Trong app, chọn **Tiện ích trình duyệt → Mở thư mục extension**.
 2. Mở trang quản lý tiện ích của trình duyệt, chẳng hạn chrome://extensions, edge://extensions hoặc opera://extensions. Bật **Chế độ nhà phát triển**, chọn **Tải tiện ích đã giải nén / Load unpacked**, rồi chọn thư mục **extension** chứa manifest.json. Ghim biểu tượng Su.
@@ -62,7 +78,7 @@ Khi SuDM chạy và đã ghép nối, bấm nút tải trên trang web để m�
 - Chỉ tải nội dung bạn có quyền sử dụng. SuDM không hỗ trợ vượt DRM, không sao chép cookie và không đăng nhập thay bạn. Nguồn cần phiên, Referer, xác minh người dùng, token mới hay quyền theo vùng có thể không tải được. Các trang và công cụ trích xuất có thể thay đổi bất kỳ lúc nào.
 - Các luồng HLS/DASH và trang web do yt-dlp xử lý. Tùy nguồn, số luồng thực và khả năng tiếp tục sẽ khác nhau. Tiến độ media có thể bắt đầu lại khi chuyển từ video sang âm thanh. Tùy chọn độ phân giải là mức tối đa cho các định dạng có sẵn, không chuyển mã.
 - HTTP chỉ chia phần nếu máy chủ hỗ trợ Range. Với tệp nhỏ hoặc máy chủ bỏ qua Range, SuDM tải một luồng. Tiếp tục tải theo phần cần ETag mạnh hoặc Last-Modified còn khớp. Nếu không đủ thông tin, SuDM tải lại từ đầu. Cần chỗ trống để ghép các phần, có thể gần gấp đôi kích thước tệp. Thư mục `.sudm-<id>` nằm trong thư mục tạm đã chọn hoặc nơi lưu dự kiến nếu để trống.
-- Extension dùng quyền đọc URL và siêu dữ liệu phản hồi HTTP/HTTPS để phát hiện media trong tab, cùng quyền downloads để nhận các lượt tải của trình duyệt. Danh sách tạm nằm trong bộ nhớ phiên trình duyệt. Khi thao tác tải hoặc khi trình duyệt bắt đầu tải và tính năng nhận lượt tải đang bật, tiện ích chuyển URL, tên tệp, loại nội dung và chế độ tải cho app qua 127.0.0.1:47821. Nếu không kết nối được, kiểm tra app đang mở, cổng khả dụng và mã ghép nối còn đúng.
+- Extension dùng quyền đọc URL và siêu dữ liệu phản hồi HTTP/HTTPS để phát hiện media trong tab, cùng quyền downloads để nhận các lượt tải của trình duyệt. Danh sách tạm nằm trong bộ nhớ phiên trình duyệt. Khi thao tác tải hoặc khi trình duyệt bắt đầu tải và tính năng nhận lượt tải đang bật, tiện ích chuyển URL, tên tệp, dung lượng nếu biết, loại nội dung và chế độ tải cho app qua 127.0.0.1:47821. Nếu không kết nối được, kiểm tra app đang mở, cổng khả dụng và mã ghép nối còn đúng.
 - Cấu hình, lịch sử (kể cả URL có thể chứa token) và mã ghép nối nằm trong %LOCALAPPDATA%\SuDM\queue.json. Tránh chia sẻ tệp này. Bản portable chưa được ký số.
 
 ## Phát triển từ mã nguồn

@@ -22,7 +22,7 @@ pub(super) fn card(ui: &mut Ui, c: Palette, f: impl FnOnce(&mut Ui)) {
 }
 fn toggle(ui: &mut Ui, state: &mut bool, title: &str, desc: &str, c: Palette) {
     let (a, r) = ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::click());
-    if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+    if ui.is_enabled() && r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         *state = !*state
     }
     let p = ui.painter();
@@ -87,6 +87,7 @@ impl Desktop {
             ("download", "Tải xuống"),
             ("puzzle", "Trình duyệt"),
             ("sliders-horizontal", "Nâng cao"),
+            ("refresh-cw", "Cập nhật"),
         ];
         for (i, (ic, title)) in tabs.iter().enumerate() {
             let a = rect(12., 86. + i as f32 * 45., rail - 24., 40.);
@@ -223,6 +224,57 @@ impl Desktop {
                 2 => {
                     heading(ui, "puzzle", "Ghép nối trình duyệt", c);
                     card(ui, c, |ui| self.connection(ui, c));
+                }
+                4 => {
+                    heading(ui, "refresh-cw", concat!("Su Download Manager  ·  ",env!("CARGO_PKG_VERSION")), c);
+                    card(ui, c, |ui| {
+                        let mut m = self.manager.lock().unwrap();
+                        let busy_jobs = m.active()!=0 || !m.prompts.is_empty() || m.jobs.iter().any(|j| j.status == Queued);
+                        let u=&mut m.updates;
+                        ui.label(if u.status.is_empty() {"Chưa kiểm tra bản mới."} else {u.status.as_str()});
+                        ui.add_space(4.);
+                        if u.ready.is_some() {
+                            if ui.add_enabled(!busy_jobs,Button::new("Cài và mở lại SuDM")).clicked() {
+                                u.restart=true;
+                            }
+                            if busy_jobs {hint(ui,"Hãy chờ các lượt tải và yêu cầu từ trình duyệt hoàn tất.",c);}
+                        } else {
+                            ui.horizontal(|ui| {
+                                if ui.add_enabled(!u.busy,Button::new("Kiểm tra ngay")).clicked() {u.request=Some(false);}
+                                if u.available && ui.add_enabled(!u.busy,Button::new("Tải và cài khi thoát")).clicked() {u.request=Some(true);}
+                            });
+                        }
+                    });
+                    let news=self.manager.lock().unwrap().updates.changes.clone();
+                    let (version,notes)=news.as_ref().map(|(v,n)|(v.as_str(),n.as_str()))
+                        .unwrap_or((crate::update::VERSION,crate::update::NOTES));
+                    heading(ui,"layers",&format!("Có gì mới trong {version}?"),c);
+                    card(ui,c,|ui| {
+                        ui.label(crate::update::summary(notes));
+                        ui.collapsing("Xem ghi chú đầy đủ",|ui| {
+                            for line in notes.lines().map(str::trim).filter(|s|!s.is_empty()) {
+                                if line.starts_with('#') {
+                                    ui.label(RichText::new(line.trim_start_matches('#').trim()).font(bold(14.)).color(c.gold));
+                                } else {
+                                    ui.add(Label::new(line.replace("**","")).wrap());
+                                }
+                            }
+                        });
+                    });
+                    heading(ui,"sliders-horizontal","Cập nhật tự động",c);
+                    card(ui,c,|ui| {
+                        toggle(ui,&mut s.check_updates,"Thông báo khi có phiên bản mới","Kiểm tra khi mở SuDM và mỗi 6 giờ, kể cả lúc chạy ở khay.",c);
+                        ui.separator();
+                        ui.add_enabled_ui(s.check_updates, |ui| {
+                            toggle(ui,&mut s.auto_update,"Tự tải và cài khi thoát","SuDM kiểm tra SHA-256 trước khi cài. Thu xuống khay sẽ chưa cài.",c);
+                        });
+                    });
+                    hint(ui,"Nguồn · GitHub ryuhasba67/SuDM. Sau khi cài, tải lại tiện ích trong trình duyệt.",c);
+                    ui.collapsing("Khi nào cần đăng nhập GitHub?",|ui| {
+                        ui.label("Bản công khai không cần đăng nhập.");
+                        hint(ui,"Nếu kho chuyển sang riêng tư, đăng nhập tài khoản có quyền đọc bằng PowerShell tại thư mục SuDM.",c);
+                        ui.monospace(r".\bin\gh.exe auth login --hostname github.com --web");
+                    });
                 }
                 _ => {
                     heading(ui, "monitor", "Hệ thống", c);

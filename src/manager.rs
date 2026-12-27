@@ -39,6 +39,10 @@ pub struct Job {
     pub name: String,
     #[serde(default)]
     pub suggested_name: Option<String>,
+    #[serde(default)]
+    pub custom_name: Option<String>,
+    #[serde(default)]
+    pub auto_mode: bool,
     pub folder: PathBuf,
     #[serde(default)]
     pub category: String,
@@ -69,8 +73,20 @@ pub struct Job {
     sample: Option<(Instant, u64)>,
 }
 impl Job {
+    pub fn output_name(&self, detected: &str) -> String {
+        let Some(name) = &self.custom_name else {
+            return clean_name(detected);
+        };
+        let mut path = PathBuf::from(clean_name(name));
+        if (self.media || path.extension().is_none())
+            && let Some(ext) = Path::new(detected).extension()
+        {
+            path.set_extension(ext);
+        }
+        clean_name(&path.to_string_lossy())
+    }
     pub fn set_name(&mut self, name: String) {
-        self.name = name;
+        self.name = self.output_name(&name);
         if let Some(route) = &self.route {
             let (folder, category) = route.resolve(&self.url, &self.name);
             // Existing parts must stay in the same work directory, even across restarts.
@@ -117,6 +133,10 @@ pub struct Settings {
     pub close_to_tray: bool,
     #[serde(default)]
     pub ipv4: bool,
+    #[serde(default = "enabled")]
+    pub check_updates: bool,
+    #[serde(default = "enabled")]
+    pub auto_update: bool,
 }
 fn enabled() -> bool {
     true
@@ -147,6 +167,10 @@ impl Settings {
 #[derive(Serialize, Deserialize)]
 pub struct Manager {
     #[serde(skip)]
+    pub updates: crate::update::Updates,
+    #[serde(default)]
+    pub last_version: String,
+    #[serde(skip)]
     pub prompts: std::collections::VecDeque<Input>,
     #[serde(skip)]
     pub foreground: bool,
@@ -171,6 +195,12 @@ pub struct Input {
     pub filename: String,
     #[serde(default)]
     pub mime: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(skip)]
+    pub custom_name: Option<String>,
+    #[serde(skip)]
+    pub media_hint: Option<bool>,
     #[serde(skip)]
     pub lane_limit: Option<usize>,
 }
@@ -179,7 +209,7 @@ impl Input {
         match self.mode.as_str() {
             "media" => true,
             "direct" => false,
-            _ => is_media(url),
+            _ => self.media_hint.unwrap_or_else(|| is_media(url)),
         }
     }
     pub fn suggested(&self, url: &Url) -> Option<String> {
@@ -198,12 +228,28 @@ impl Input {
         None
     }
     pub fn preview(&self, url: &Url) -> String {
+        if let Some(name) = &self.custom_name {
+            return clean_name(name);
+        }
         if self.media(url) {
-            return format!(
-                "{} · {}.mp4",
-                url.host_str().unwrap_or_default(),
-                filename(url)
-            );
+            if let Some(name) = self.suggested(url).filter(|n| {
+                !self.filename.is_empty()
+                    && !matches!(
+                        n.to_ascii_lowercase().rsplit('.').next(),
+                        Some("m3u8" | "mpd" | "html" | "htm")
+                    )
+            }) {
+                return name;
+            }
+            let name = filename(url);
+            let stem = Path::new(&name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Video");
+            return clean_name(&format!(
+                "{} · {stem}.mp4",
+                url.host_str().unwrap_or_default()
+            ));
         }
         self.suggested(url).unwrap_or_else(|| filename(url))
     }
@@ -228,6 +274,7 @@ pub fn is_media(url: &Url) -> bool {
     let host = url.host_str().unwrap_or("");
     let path = url.path().to_lowercase();
     [".m3u8", ".mpd"].iter().any(|e| path.ends_with(e))
+        || path.contains("/embed/")
         || [
             "tiktok.com",
             "youtube.com",
@@ -309,6 +356,7 @@ pub fn filename(url: &Url) -> String {
 }
 impl Manager {
     pub fn load(path: PathBuf) -> Result<Shared> {
+        let existing = path.exists();
         let mut m = if path.exists() {
             serde_json::from_slice::<Self>(&fs::read(&path)?)
                 .context("Không đọc được lịch sử tải")?
@@ -320,6 +368,8 @@ impl Manager {
                 })
                 .context("Không tìm thấy thư mục tải xuống")?;
             Self {
+                updates: Default::default(),
+                last_version: String::new(),
                 prompts: Default::default(),
                 foreground: false,
                 pending: None,
@@ -343,11 +393,21 @@ impl Manager {
                     dialog: true,
                     startup: false,
                     close_to_tray: false,
+                    check_updates: true,
+                    auto_update: true,
                 },
             }
         };
         m.path = path;
         m.warning.clear();
+        if existing && m.settings.check_updates && m.last_version != crate::update::VERSION {
+            m.warning = format!(
+                "Đã cập nhật SuDM lên {}\n{}\nXem thêm trong Cài đặt → Cập nhật.",
+                crate::update::VERSION,
+                crate::update::summary(crate::update::NOTES)
+            );
+        }
+        m.last_version = crate::update::VERSION.into();
         for j in &mut m.jobs {
             ensure!(Uuid::parse_str(&j.id).is_ok(), "ID lỗi");
             if matches!(j.status, Running | Pausing | Queued) {
@@ -417,6 +477,12 @@ impl Manager {
             "Liên kết đã có trong hàng đợi"
         );
         let name = input.preview(&url);
+        if let Some(custom) = &input.custom_name {
+            ensure!(
+                !custom.is_empty() && custom == &clean_name(custom),
+                "Tên tệp không hợp lệ. Kiểm tra tên, ký tự đặc biệt và độ dài (tối đa 130 ký tự)."
+            );
+        }
         // None = use the preference. 0 = root. 1.. = a category selected for this job.
         let s = &self.settings;
         let route = (choice.is_none() && s.automatic).then(|| Route {
@@ -439,6 +505,8 @@ impl Manager {
                 url: url.to_string(),
                 name,
                 suggested_name: input.suggested(&url),
+                custom_name: input.custom_name,
+                auto_mode: input.mode == "auto",
                 folder,
                 category,
                 scratch,
@@ -538,6 +606,7 @@ pub fn schedule(shared: Shared) {
             if m.closing {
                 break;
             }
+            crate::update::tick(&shared, &mut m);
             let default_lanes = m.settings.lanes;
             let ipv4 = m.settings.ipv4;
             for j in &mut m.jobs {
@@ -611,13 +680,24 @@ fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, PathBuf, Strin
     let (file, name) = if j.media {
         crate::media::download(m, j, lanes)?
     } else {
-        crate::direct::download(m, j, lanes)?
+        match crate::direct::download(m, j, lanes) {
+            Err(err) if j.auto_mode && err.is::<crate::direct::MediaPage>() => {
+                j.check()?;
+                let mut video = j.clone();
+                video.media = true;
+                update(m, j, |job| job.media = true);
+                let (path, name) = crate::media::download(m, &video, lanes)?;
+                video.check()?;
+                return finish(&video, path, &name);
+            }
+            other => other?,
+        }
     };
     j.check()?;
     finish(j, file, &name)
 }
 pub(crate) fn finish(j: &Job, file: PathBuf, name: &str) -> Result<(String, u64, PathBuf, String)> {
-    let name = clean_name(name);
+    let name = j.output_name(name);
     let (folder, category) = j
         .route
         .as_ref()

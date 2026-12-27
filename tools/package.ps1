@@ -14,7 +14,7 @@ try {
         Remove-Item -LiteralPath "$dest\WebView2Loader.dll" -Force
     }
     Copy-Item -Path "$root\extension\*" -Destination "$dest\extension" -Force
-    foreach ($tool in 'ffmpeg.exe','ffprobe.exe','yt-dlp.exe','deno.exe') {
+    foreach ($tool in 'ffmpeg.exe','ffprobe.exe','yt-dlp.exe','deno.exe','gh.exe','gh-LICENSE.txt') {
         Copy-Item -LiteralPath "$root\bin\$tool" -Destination "$dest\bin" -Force
     }
     Copy-Item -Path "$root\bin\*.txt" -Destination "$dest\bin" -Force
