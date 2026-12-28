@@ -42,6 +42,7 @@ pub(crate) fn ask(
         let mut q = m.lock().unwrap();
         j.check()?;
         if let Some(job) = q.jobs.iter_mut().find(|job| job.id == j.id) {
+            job.stop_timer(Instant::now());
             job.reset_speed();
         }
         q.focus_collision = true;
@@ -57,7 +58,11 @@ pub(crate) fn ask(
     loop {
         match rx.recv_timeout(Duration::from_millis(150)) {
             Ok(answer) => {
+                let mut q = m.lock().unwrap();
                 j.check()?;
+                if let Some(job) = q.jobs.iter_mut().find(|job| job.id == j.id) {
+                    job.start_timer(Instant::now());
+                }
                 return Ok(answer);
             }
             Err(mpsc::RecvTimeoutError::Timeout) if j.check().is_ok() => continue,

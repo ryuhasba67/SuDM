@@ -80,6 +80,124 @@ fn documents_never_fall_back_to_web_video() -> Result<()> {
     Ok(())
 }
 #[test]
+fn download_time_survives_pause_and_reload() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.add(input("https://example.org/test.zip"))?;
+    let start = Instant::now();
+    let j = &mut q.jobs[0];
+    assert_eq!(j.elapsed(), None);
+    j.start_timer(start);
+    j.stop_timer(start + Duration::from_millis(1750));
+    j.stop_timer(start + Duration::from_secs(10));
+    q.action("pause", "")?;
+    let reloaded = tmp.queue();
+    let mut q = reloaded.lock().unwrap();
+    q.action("resume", "")?;
+    let j = &mut q.jobs[0];
+    assert!(j.completed_at.is_none());
+    assert_eq!(j.elapsed(), Some(Duration::from_millis(1750)));
+    let resume = start + Duration::from_secs(90);
+    j.start_timer(resume);
+    j.stop_timer(resume + Duration::from_millis(1250));
+    j.status = Status::Done;
+    j.completed_at = Some(manager::Completion {
+        time: "14:08:55".into(),
+        date: "29/12/2026".into(),
+    });
+    q.save()?;
+    let finished = tmp.queue();
+    let q = finished.lock().unwrap();
+    let j = &q.jobs[0];
+    assert_eq!(j.elapsed(), Some(Duration::from_secs(3)));
+    let at = j.completed_at.as_ref().unwrap();
+    assert_eq!(at.time, "14:08:55");
+    assert_eq!(at.date, "29/12/2026");
+    Ok(())
+}
+
+#[test]
+fn download_times_in_table() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    {
+        let mut q = m.lock().unwrap();
+        for (name, status, seconds) in [
+            ("Tai-lieu.pdf", Status::Done, None),
+            ("Huong-dan.zip", Status::Paused, Some(19)),
+            ("Chuyen-di.mp4", Status::Done, Some(3723)),
+            ("Video-4K.mp4", Status::Running, Some(46)),
+        ] {
+            q.add(input(&format!("https://example.org/{name}")))?;
+            let j = &mut q.jobs[0];
+            j.status = status;
+            j.total = 1536 << 20;
+            j.bytes = if j.status == Status::Done {
+                j.total
+            } else {
+                j.total / 3
+            };
+            if j.status == Status::Running {
+                j.speed = 33554432;
+            }
+            if let Some(s) = seconds {
+                let start = Instant::now();
+                j.start_timer(start);
+                j.stop_timer(start + Duration::from_secs(s));
+                if j.status == Status::Done {
+                    j.completed_at = Some(manager::Completion {
+                        time: "14:08:55".into(),
+                        date: "29/12/2026".into(),
+                    });
+                }
+            }
+        }
+        q.pending = None;
+    }
+    for width in [880, 1160] {
+        let ctx = egui::Context::default();
+        let mut app = ui::Desktop::new(&ctx, m.clone(), true);
+        let mut frame = || {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width as f32, 565.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame(ui),
+            )
+        };
+        let _ = frame();
+        let output = frame();
+        let labels = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for expected in [
+            "Thời gian tải",
+            "Hoàn tất lúc",
+            "01:02:03",
+            "14:08:55",
+            "29/12/2026",
+            "00:00:19",
+            "00:00:46",
+            "—",
+        ] {
+            assert!(labels.contains(&expected), "{width} {expected} {labels:?}");
+        }
+    }
+    Ok(())
+}
+#[test]
 fn persistence_and_control() -> Result<()> {
     let tmp = Sandbox::new();
     let m = tmp.queue();
@@ -830,6 +948,7 @@ fn collision_dialog_keeps_or_replaces_only_the_chosen_file() -> Result<()> {
             let mut q = m.lock().unwrap();
             q.add(input("https://example.org/demo.bin"))?;
             q.jobs[0].status = Status::Running;
+            q.jobs[0].start_timer(std::time::Instant::now());
             q.jobs[0].clone()
         };
         let original = tmp.0.join("demo.bin");
@@ -852,6 +971,9 @@ fn collision_dialog_keeps_or_replaces_only_the_chosen_file() -> Result<()> {
             thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(fs::read(&original)?, b"old");
+        let elapsed = m.lock().unwrap().jobs[0].elapsed().unwrap();
+        thread::sleep(std::time::Duration::from_millis(5));
+        assert_eq!(m.lock().unwrap().jobs[0].elapsed(), Some(elapsed));
         if label == "pause" {
             m.lock().unwrap().action("pause", "")?;
             assert!(task.join().unwrap().is_err());

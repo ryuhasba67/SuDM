@@ -67,6 +67,41 @@ fn download_failure_checkpoints_only_written_bytes() -> Result<()> {
 }
 
 #[test]
+fn pause_before_first_periodic_checkpoint_saves_progress() -> Result<()> {
+    use crate::manager::{Input, Manager, Status};
+    let work = Work::new();
+    let queue = work.0.join("test.json");
+    let m = Manager::load(queue.clone())?;
+    let j = {
+        let mut q = m.lock().unwrap();
+        q.settings.folder = work.0.clone();
+        q.add(Input {
+            url: "https://example.org/file.bin".into(),
+            mode: "direct".into(),
+            ..Default::default()
+        })?;
+        q.jobs[0].status = Status::Running;
+        q.jobs[0].clone()
+    };
+    fs::create_dir_all(j.work())?;
+    let size = 1024 * 1024;
+    let ranges = Ranges::open(&j.work(), size, "same".into(), 2, || j.check())?;
+    let result = download_ranges(&m, &j, 1, "file.bin", ranges, |out, i| {
+        out.writer(i)?.write_all(b"hello")?;
+        out.advance(i, 5);
+        m.lock().unwrap().action("pause", &j.id)?;
+        j.check()
+    });
+    assert!(result.is_err() && j.check().is_err());
+    let reloaded = Manager::load(queue)?;
+    let resumed = reloaded.lock().unwrap().jobs[0].clone();
+    assert_eq!(resumed.status, Status::Paused);
+    let ranges = Ranges::open(&resumed.work(), size, "same".into(), 2, || resumed.check())?;
+    assert_eq!(ranges.snapshot(), [5, 0]);
+    Ok(())
+}
+
+#[test]
 fn resume_out_of_order_after_incomplete_checkpoint() -> Result<()> {
     let work = Work::new();
     let size = 2 * 1024 * 1024 + 79;
@@ -170,7 +205,8 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
         )?)
     };
     let received = std::sync::atomic::AtomicU64::new(0);
-    let last = Mutex::new(start);
+    // Measure actual write completions, independent of the UI's moving average.
+    let timing = Mutex::new((start, Duration::ZERO));
     let pending = (0..plan.count).collect();
     let download = |i| -> Result<()> {
         let (a, b) = plan.bounds(i);
@@ -189,6 +225,12 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
                 thread::sleep(due.saturating_sub(start.elapsed()));
             }
             file.write_all(&data[..n as usize])?;
+            {
+                let mut times = timing.lock().unwrap();
+                let now = Instant::now();
+                times.1 = times.1.max(now - times.0);
+                times.0 = now;
+            }
             if let Some(out) = &output {
                 out.advance(i, n);
             }
@@ -197,7 +239,6 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
         if legacy {
             file.sync_data()?;
         }
-        *last.lock().unwrap() = Instant::now();
         Ok(())
     };
     if let Some(out) = &output {
@@ -225,11 +266,13 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
         path
     };
     let end = Instant::now();
-    let tail = end.duration_since(last.into_inner().unwrap());
+    let (last, longest_gap) = timing.into_inner().unwrap();
+    let tail = end.duration_since(last);
     println!(
-        "legacy={legacy} size={size} rate={rate} limit={limit} total={:.3}s final={:.3}s",
+        "legacy={legacy} size={size} rate={rate} limit={limit} total={:.3}s final={:.3}s max_write_gap={:.1}ms",
         end.duration_since(start).as_secs_f64(),
-        tail.as_secs_f64()
+        tail.as_secs_f64(),
+        longest_gap.as_secs_f64() * 1000.
     );
     let mut f = File::open(path)?;
     assert_eq!(f.metadata()?.len(), size);
@@ -246,6 +289,12 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "Eight workers, paced source, real disk and byte-for-byte verification"]
+fn paced_writes() -> Result<()> {
+    measure(512 * 1024 * 1024 + 113, 8, false, 32 * 1024 * 1024)
+}
+
 #[test]
 #[ignore = "Writes temporary files to compare the previous and new layouts"]
 fn disk_layouts() -> Result<()> {

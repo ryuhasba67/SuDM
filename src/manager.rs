@@ -39,6 +39,24 @@ pub struct Part {
     pub size: u64,
     pub bytes: u64,
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Completion {
+    pub time: String,
+    pub date: String,
+}
+impl Completion {
+    // Keep the local clock reading at delivery, even if the time zone changes later.
+    fn now() -> Self {
+        use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
+        let mut t = SYSTEMTIME::default();
+        unsafe { GetLocalTime(&mut t) };
+        Self {
+            time: format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond),
+            date: format!("{:02}/{:02}/{:04}", t.wDay, t.wMonth, t.wYear),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
     pub id: String,
@@ -66,6 +84,12 @@ pub struct Job {
     #[serde(default)]
     pub prefer_unmarked: bool,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<Completion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    elapsed_ms: Option<u64>,
+    #[serde(skip)]
+    started: Option<Instant>,
     pub total: u64,
     pub bytes: u64,
     pub lanes: usize,
@@ -84,6 +108,20 @@ pub struct Job {
     meter: speed::Meter,
 }
 impl Job {
+    pub(crate) fn start_timer(&mut self, now: Instant) {
+        self.started.get_or_insert(now);
+        self.elapsed_ms.get_or_insert(0);
+    }
+    pub(crate) fn stop_timer(&mut self, now: Instant) {
+        if let Some(start) = self.started.take() {
+            let ms = now.saturating_duration_since(start).as_millis() as u64;
+            self.elapsed_ms = Some(self.elapsed_ms.unwrap_or_default().saturating_add(ms));
+        }
+    }
+    pub fn elapsed(&self) -> Option<Duration> {
+        let previous = Duration::from_millis(self.elapsed_ms?);
+        Some(previous.saturating_add(self.started.map_or(Duration::ZERO, |t| t.elapsed())))
+    }
     pub fn reset_speed(&mut self) {
         self.speed = 0;
         self.meter = Default::default();
@@ -661,6 +699,9 @@ impl Manager {
                 quality: self.settings.quality,
                 prefer_unmarked: s.prefer_unmarked,
                 status: Queued,
+                completed_at: None,
+                elapsed_ms: None,
+                started: None,
                 total: 0,
                 bytes: 0,
                 lanes: 0,
@@ -699,6 +740,7 @@ impl Manager {
             }
             match (action, &j.status) {
                 ("pause", Running) => {
+                    j.stop_timer(Instant::now());
                     j.reset_speed();
                     j.stop.store(true, Ordering::Relaxed);
                     j.status = Pausing
@@ -749,6 +791,7 @@ pub fn schedule(shared: Shared) {
                 };
                 j.stop = Default::default();
                 j.status = Running;
+                j.start_timer(Instant::now());
                 j.reset_speed();
                 j.lanes = 0;
                 let lanes = j.lane_limit.unwrap_or(default_lanes).clamp(1, 16);
@@ -759,9 +802,12 @@ pub fn schedule(shared: Shared) {
                 thread::spawn(move || {
                     let result = std::panic::catch_unwind(|| run(&shared, &j, lanes))
                         .unwrap_or_else(|_| Err(anyhow::anyhow!("Tác vụ bị gián đoạn")));
+                    let ended = Instant::now();
+                    let completed_at = result.is_ok().then(Completion::now);
                     let mut m = shared.lock().unwrap();
                     let mut completed = None;
                     if let Some(job) = m.jobs.iter_mut().find(|o| o.id == j.id) {
+                        job.stop_timer(ended);
                         job.reset_speed();
                         match result {
                             Ok((name, len, folder, category)) => {
@@ -773,6 +819,7 @@ pub fn schedule(shared: Shared) {
                                 job.bytes = len;
                                 job.total = len;
                                 job.status = Done;
+                                job.completed_at = completed_at;
                                 job.record_file();
                                 completed = Some(job.clone());
                             }

@@ -52,6 +52,15 @@ pub(super) struct Ranges {
     lengths: Vec<AtomicU64>,
 }
 
+// Keep forced flushes away from the hot path. The timer bounds the usual
+// recovery window on slow links, the byte threshold helps on fast ones.
+// A pause, failure or completion always saves separately after the writer exits.
+fn checkpoint_due(elapsed: Duration, delta: u64) -> bool {
+    delta > 0
+        && (elapsed >= Duration::from_secs(10)
+            || (elapsed >= Duration::from_secs(5) && delta >= 160 * 1024 * 1024))
+}
+
 impl Ranges {
     // Flush in the background. A slow disk must not prevent the coordinator from
     // reporting newly written bytes or observing a pause. Join before the final save.
@@ -78,16 +87,13 @@ impl Ranges {
                 report(active, &counts)?;
                 let total: u64 = counts.iter().sum();
                 let delta = total.saturating_sub(saved);
-                let elapsed = last.elapsed();
-                if delta > 0
-                    && (elapsed >= Duration::from_secs(4)
-                        || (delta >= 96 * 1024 * 1024 && elapsed >= Duration::from_secs(1)))
+                // Skip a busy writer rather than queue stale snapshots.
+                if total < self.plan.size
+                    && checkpoint_due(last.elapsed(), delta)
+                    && tx.try_send(counts).is_ok()
                 {
-                    // Skip a busy writer rather than queue stale snapshots.
-                    if tx.try_send(counts).is_ok() {
-                        saved = total;
-                        last = Instant::now();
-                    }
+                    saved = total;
+                    last = Instant::now();
                 }
                 ensure!(!writer.is_finished(), "Không lưu được tiến độ tải");
                 Ok(())
@@ -268,5 +274,23 @@ impl Ranges {
         }
         self.checkpoint(&self.snapshot())?;
         Ok(self.path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_checkpoints_allow_windows_to_buffer_writes() {
+        const MIB: u64 = 1024 * 1024;
+        let seconds = Duration::from_secs;
+        assert!(!checkpoint_due(seconds(4), 128 * MIB));
+        assert!(!checkpoint_due(seconds(4), 1024 * MIB));
+        assert!(!checkpoint_due(seconds(5), 159 * MIB));
+        assert!(checkpoint_due(seconds(5), 160 * MIB));
+        assert!(!checkpoint_due(seconds(9), 1));
+        assert!(checkpoint_due(seconds(10), 1));
+        assert!(!checkpoint_due(seconds(60), 0));
     }
 }

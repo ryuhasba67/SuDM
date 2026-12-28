@@ -1,5 +1,27 @@
 # Tiến độ Su Download Manager
 
+## 29/12/2026 · Chuẩn bị đẩy v0.2.14 bằng CMD
+
+- Đã đối chiếu `main` trên GitHub tại `71d8aa2`, chưa có tag `v0.2.14`. Chạy lại `cargo fmt --check`, `cargo test --release --locked --offline` (48 đạt, 11 bỏ qua mặc định), `media_fixture` và `tools/check-ui.js` với bộ nhớ đệm Deno của dự án. Tất cả đều đạt.
+- Dùng `Publish-SuDM-0.2.14.cmd` ở thư mục cha để kiểm tra kho, commit và tag trước khi đẩy đồng thời lên GitHub. Tham số `-CheckOnly` chỉ kiểm tra tại máy. Chưa đẩy hoặc chạy workflow phát hành trên GitHub.
+
+## 29/12/2026 · Hai cột thời gian trong bản thử 0.2.14
+
+- Bảng và chi tiết tệp hoàn tất có **Thời gian tải** và **Hoàn tất lúc**. Bảng hiện thêm ngày dưới giờ. Ở cửa sổ hẹp, kích thước và tốc độ chung một cột. Lịch sử cũ thiếu dữ liệu hiện dấu gạch ngang.
+- Đếm bằng Instant trong khi tải và hoàn thiện tệp, cộng dồn qua các lần tiếp tục. Bỏ qua thời gian xếp hàng, tạm dừng và chờ giải quyết tên trùng. Lưu ngày giờ Windows khi tác vụ thành công. Không ghi lịch sử mỗi giây. Nếu bị tắt cưỡng bức, thời lượng của phiên đang chạy có thể mất.
+- Đã xem ảnh giao diện egui từ dữ liệu mẫu ở 880 × 565 và 1160 × 565. Đạt `cargo fmt --check`, `cargo test --release --locked --offline` (48 đạt, 11 bỏ qua mặc định), `cargo build --release --locked --offline`, `https_download`, `packaged_update`, Deno check và `tools/check-ui.js`, `tools/package.ps1 -Draft -Offline` và cả 5 trường hợp `tools/test-update.ps1 -Draft`. EXE và tiện ích cùng phiên bản 0.2.14.
+- Đóng gói lại `dist/draft/SuDM-Windows-x64.zip`, SHA-256 `dd83919c0c7abe2bd0df6448c184c608dfb3fa3ecbda4e3f2cc5e4e4bb503167`. Ảnh mẫu `dist/draft/SuDM-thoi-gian-tai.png`. SuDM đang chạy nên chưa mở EXE mới với hồ sơ thật. Chưa cài đè hay phát hành.
+
+## 29/12/2026 · Thử nghiệm 0.2.14 trên nhánh draft/http-checkpoints
+
+- Từ tag v0.2.13 tại 71d8aa2. So sánh với v0.2.9 xác nhận cách chia phần, hàng đợi luồng cố định và bộ đệm 128 KiB đã giống nhau. Giữ các kiểm tra phản hồi, ghi trực tiếp từng vùng trong `payload.part`, tệp tiến độ và cách đo tốc độ của 0.2.13. Chỉ giãn thời gian đồng bộ nền khi tải HTTP Range. Đồng bộ sau khoảng 10 giây nếu có tiến độ, hoặc từ 5 giây nếu tăng ít nhất 160 MiB. Bỏ qua mốc nền khi đã đủ tệp. Tạm dừng, lỗi và hoàn tất vẫn đồng bộ riêng. Khi mất điện hoặc tắt cưỡng bức có thể cần tải lại nhiều hơn từ mốc bền vững gần nhất.
+- Đo hai lượt theo thứ tự xuôi rồi ngược, 8 luồng, 512 MiB + 113 byte, nguồn mô phỏng 32 MiB/s, ghi thật trong target và kiểm tra từng byte. Bản thử mốc 8–12 giây với 512 MiB chờ cuối 0,790 và 0,788 giây, khoảng ngừng ghi lớn nhất 252,9 và 211,4 ms. Bỏ phương án này.
+- Mốc 5–10 giây cho tổng 16,212 và 16,273 giây, chờ cuối 0,161 và 0,163 giây, khoảng ngừng ghi lớn nhất 104,5 và 134,2 ms. Mã 0.2.13 cho tổng 16,277 và 16,123 giây, chờ cuối 0,277 và 0,123 giây, ngừng ghi lớn nhất 90,4 và 79,5 ms. Mô phỏng cách ghi từng tệp và nối cuối với hàng đợi của 0.2.9 cho tổng 18,955 và 18,715 giây, chờ cuối 2,955 và 2,715 giây, ngừng ghi lớn nhất 968,7 và 313,4 ms. Chạy lại bản hiện tại với `cargo test --release --locked --offline paced_writes -- --ignored --nocapture`.
+- Máy chủ cục bộ bị Windows chặn kết nối với lỗi 10013. Dùng cùng một bài tải HTTPS 8 luồng trong các bản mã nguồn tách riêng dưới `target/compare-v*`. ZIP GitHub v0.2.9 gồm 258.833.266 byte khớp SHA-256 cả 6 lần. Tổng thời gian, gồm cả bước hoàn thiện trước khi đối chiếu, lần lượt là 11,637 và 10,649 giây với 0.2.9, 8,681 và 9,959 giây với 0.2.13, 8,819 và 8,051 giây với 0.2.14. Mạng thực thay đổi giữa các lần đo. Chưa có nguồn tệp 6,9 GB thực của người dùng để tái hiện.
+
+- Bài riêng `only_large_direct` trong bản thử tách biệt ghi và kiểm tra 6.900.000.000 byte ở tốc độ mô phỏng 96 MiB/s, 16 luồng. Lần lượt tổng thời gian, chờ cuối, khoảng ngừng ghi lớn nhất là 69,069 giây, 0,260 giây, 468,5 ms trên 0.2.13 và 70,629 giây, 0,341 giây, 1.884,7 ms trên 0.2.14. Mỗi bản đo một lần. Chưa thấy lợi ích cho độ ổn định, đề nghị giữ 0.2.13. Không đo lượng ghi vật lý NAND.
+- Đã tách bản kiểm thử so sánh khỏi bộ nhớ đệm Cargo, xác nhận cây kiểm thử dự án có 57 bài. Đạt `cargo fmt --check`, `cargo test --release --locked --offline` (46 đạt, 11 bỏ qua mặc định), `cargo build --release --locked --offline`, `https_download`, `packaged_update`, kiểm tra JavaScript và `tools/check-ui.js` với Deno, `tools/package.ps1 -Draft -Offline` và cả 5 tình huống `tools/test-update.ps1 -Draft`. Gói `dist/draft/SuDM-Windows-x64.zip` có SHA-256 `b826f0cd01717a93a24aeb77977ac879b2f01c15641d1241a792a0087cb811fe`. Chưa mở giao diện bản thử, thay bản đang chạy, tạo tag hoặc phát hành.
+
 ## 28/12/2026 · SuDM 0.2.13, đo tốc độ và hỏi khi trùng tên
 
 - Đã đối chiếu `main` trên GitHub tại a46150d, bản công khai v0.2.12. Chạy lại kiểm tra định dạng, 44 bài Rust mặc định và kiểm tra tiện ích trước khi tạo tag `v0.2.13`. Workflow đóng gói lại trên Windows và so sánh SHA-256 của ZIP trên GitHub trước khi công bố. ZIP thử trên máy có thể khác ZIP phát hành.

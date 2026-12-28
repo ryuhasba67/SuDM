@@ -207,6 +207,43 @@ fn bytes(n: u64) -> String {
     }
     format!("{n} B")
 }
+fn clock_duration(secs: u64) -> String {
+    format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+}
+fn elapsed_label(j: &Job) -> String {
+    match j.elapsed() {
+        Some(d) if d.as_secs() == 0 && j.status == Done => "< 1 giây".into(),
+        Some(d) => clock_duration(d.as_secs()),
+        None => "—".into(),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TableColumns {
+    name: f32,
+    status: f32,
+    size: f32,
+    speed: Option<f32>,
+    elapsed: f32,
+    completed: f32,
+}
+impl TableColumns {
+    fn new(table: Rect) -> Self {
+        let w = table.width();
+        let completed = table.right() - 110. - (w * 0.105).clamp(82., 116.);
+        let elapsed = completed - (w * 0.11).clamp(86., 120.);
+        let speed = (w >= 760.).then(|| elapsed - (w * 0.095).clamp(82., 110.));
+        let size = speed.unwrap_or(elapsed) - (w * 0.10).clamp(83., 114.);
+        Self {
+            name: table.left() + 16.,
+            status: size - (w * 0.155).clamp(119., 192.),
+            size,
+            speed,
+            elapsed,
+            completed,
+        }
+    }
+}
 fn pct(j: &Job) -> f32 {
     if j.status == Done {
         1.
@@ -810,19 +847,25 @@ impl Desktop {
                 visible.reverse()
             }
         }
-        let speed_x = end - 202.;
-        let size_x = speed_x - (table.width() * 0.12).clamp(85., 118.);
-        let cols = [
-            x + 18.,
-            size_x - (table.width() * 0.21).clamp(140., 210.),
-            size_x,
-            speed_x,
-        ];
-        for (i, title) in ["Tên tệp", "Trạng thái", "Kích thước", "Tốc độ"]
-            .iter()
-            .enumerate()
-        {
-            text(&p, pos2(cols[i], 151.), title, bold(12.), c.sub)
+        let cols = TableColumns::new(table);
+        for (left, title) in [
+            (cols.name, "Tên tệp"),
+            (cols.status, "Trạng thái"),
+            (
+                cols.size,
+                if cols.speed.is_some() {
+                    "Kích thước"
+                } else {
+                    "Cỡ / Tốc độ"
+                },
+            ),
+            (cols.elapsed, "Thời gian tải"),
+            (cols.completed, "Hoàn tất lúc"),
+        ] {
+            text(&p, pos2(left, 151.), title, bold(12.), c.sub)
+        }
+        if let Some(left) = cols.speed {
+            text(&p, pos2(left, 151.), "Tốc độ", bold(12.), c.sub);
         }
         if tool(
             ui,
@@ -954,7 +997,7 @@ impl Desktop {
             .collect();
         p.add(Shape::line(points, Stroke::new(1.6_f32, c.gold)));
     }
-    fn row(&mut self, ui: &mut Ui, a: Rect, c: Palette, cols: [f32; 4], j: &Job) {
+    fn row(&mut self, ui: &mut Ui, a: Rect, c: Palette, cols: TableColumns, j: &Job) {
         let p = ui.painter();
         let y = a.center().y;
         let resp = ui
@@ -979,16 +1022,24 @@ impl Desktop {
             9 => C::from_rgb(116, 157, 231),
             _ => c.gold,
         };
+        let icon_size = if cols.speed.is_some() { 36. } else { 28. };
         p.rect_filled(
-            rect(cols[0], y - 18., 36., 36.),
+            rect(cols.name, y - icon_size / 2., icon_size, icon_size),
             9.,
             accent.gamma_multiply(0.14),
         );
-        mark(p, pos2(cols[0] + 18., y), MENU[file_kind].0, 19., accent);
-        let left = cols[0] + 46.;
-        let width = cols[1] - left - 16.;
+        mark(
+            p,
+            pos2(cols.name + icon_size / 2., y),
+            MENU[file_kind].0,
+            19.,
+            accent,
+        );
+        let left = cols.name + icon_size + if cols.speed.is_some() { 9. } else { 6. };
+        let width = cols.status - left - 12.;
         let name = rect(left, y - 22., width, 24.);
-        let full = p.layout_no_wrap(j.name.clone(), bold(14.), c.fg);
+        let name_font = bold(if width < 130. { 13. } else { 14. });
+        let full = p.layout_no_wrap(j.name.clone(), name_font.clone(), c.fg);
         if full.size().x <= width {
             p.galley(
                 name.left_center() - vec2(0., full.size().y / 2.),
@@ -1002,20 +1053,27 @@ impl Desktop {
                 .rsplit_once('.')
                 .filter(|(_, ext)| ext.len() <= 10)
                 .map_or(j.name.as_str(), |(stem, _)| stem);
-            let split_at = stem
-                .char_indices()
-                .rev()
-                .nth(4)
-                .map_or(stem.len(), |(i, _)| i);
+            let split_at = if width < 130. {
+                stem.len()
+            } else {
+                stem.char_indices()
+                    .rev()
+                    .nth(4)
+                    .map_or(stem.len(), |(i, _)| i)
+            };
             let (prefix, suffix) = j.name.split_at(split_at);
-            let tail = p.layout_no_wrap(suffix.into(), bold(14.), c.fg);
-            let split = name.right() - tail.size().x;
-            clipped(p, name.with_max_x(split), prefix, bold(14.), c.fg);
-            p.galley(
-                pos2(split, name.center().y - tail.size().y / 2.),
-                tail,
-                c.fg,
-            );
+            let tail = p.layout_no_wrap(suffix.into(), name_font.clone(), c.fg);
+            if tail.size().x + 24. <= width {
+                let split = name.right() - tail.size().x;
+                clipped(p, name.with_max_x(split), prefix, name_font, c.fg);
+                p.galley(
+                    pos2(split, name.center().y - tail.size().y / 2.),
+                    tail,
+                    c.fg,
+                );
+            } else {
+                clipped(p, name, &j.name, name_font, c.fg);
+            }
             if resp.hovered() && ui.rect_contains_pointer(name) {
                 resp.on_hover_text(&j.name);
             }
@@ -1038,24 +1096,30 @@ impl Desktop {
             if j.status == Error { c.red } else { c.sub },
         );
         if j.status == Done {
-            mark(p, pos2(cols[1] + 8., y), "circle-check", 16., c.success);
-            text(p, pos2(cols[1] + 22., y), "Hoàn tất", bold(12.5), c.success);
+            mark(p, pos2(cols.status + 8., y), "circle-check", 16., c.success);
+            text(
+                p,
+                pos2(cols.status + 22., y),
+                "Hoàn tất",
+                bold(12.5),
+                c.success,
+            );
         } else {
             let color = match j.status {
                 Error => c.red,
                 Running => c.gold,
                 _ => c.sub,
             };
-            let prog = cols[2] - cols[1] - 20.;
+            let prog = cols.size - cols.status - 12.;
             let label = if j.status == Pausing {
                 "Đang dừng"
             } else {
                 MENU[status(j)].1
             };
-            text(p, pos2(cols[1], y - 9.), label, font(12.), color);
+            text(p, pos2(cols.status, y - 9.), label, font(12.), color);
             if j.total > 0 {
                 p.text(
-                    pos2(cols[1] + prog, y - 9.),
+                    pos2(cols.status + prog, y - 9.),
                     Align2::RIGHT_CENTER,
                     format!("{:.0}%", pct(j) * 100.),
                     font(12.),
@@ -1064,14 +1128,21 @@ impl Desktop {
             }
             bar(
                 ui,
-                rect(cols[1], y + 7., prog, 5.),
+                rect(cols.status, y + 7., prog, 5.),
                 pct(j),
                 Palette { gold: color, ..c },
             );
         }
         text(
             p,
-            pos2(cols[2], y),
+            pos2(
+                cols.size,
+                if cols.speed.is_none() && j.speed > 0 {
+                    y - 10.
+                } else {
+                    y
+                },
+            ),
             if j.total > 0 {
                 bytes(j.total)
             } else {
@@ -1080,17 +1151,22 @@ impl Desktop {
             font(13.),
             c.fg,
         );
-        text(
-            p,
-            pos2(cols[3], y),
-            if j.speed > 0 {
+        if cols.speed.is_some() || j.speed > 0 {
+            let pos = cols.speed.map_or(pos2(cols.size, y + 10.), |x| pos2(x, y));
+            let speed = if j.speed > 0 {
                 format!("{}/s", bytes(j.speed))
             } else {
                 "—".into()
-            },
-            font(12.5),
-            c.sub,
-        );
+            };
+            text(p, pos, speed, font(12.5), c.sub);
+        }
+        text(p, pos2(cols.elapsed, y), elapsed_label(j), font(13.), c.fg);
+        if let Some(at) = &j.completed_at {
+            text(p, pos2(cols.completed, y - 10.), &at.time, font(13.), c.fg);
+            text(p, pos2(cols.completed, y + 10.), &at.date, font(12.), c.sub);
+        } else {
+            text(p, pos2(cols.completed, y), "—", font(13.), c.sub);
+        }
         let busy = matches!(j.status, Running | Queued | Pausing);
         let (ic, tip) = if busy {
             ("pause", "Tạm dừng")

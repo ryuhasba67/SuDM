@@ -596,11 +596,21 @@ impl Desktop {
                     },
                 ),
             ];
-            if !done {
+            if done {
+                stats.extend([
+                    ("Thời gian tải", elapsed_label(j)),
+                    (
+                        "Hoàn tất lúc",
+                        j.completed_at
+                            .as_ref()
+                            .map_or_else(|| "—".into(), |at| at.time.clone()),
+                    ),
+                ]);
+            } else {
                 let eta = if j.speed > 0 {
                     let secs = j.total.saturating_sub(j.bytes).div_ceil(j.speed);
                     if j.total > 0 {
-                        format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+                        clock_duration(secs)
                     } else {
                         "—".into()
                     }

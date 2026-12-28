@@ -1,10 +1,11 @@
-SuDM hiển thị tốc độ trung bình trong 3 giây gần nhất và hỏi cách lưu khi trùng tên tệp.
+SuDM hiển thị thời gian tải và giờ hoàn tất từng tệp, đồng thời giảm số lần đồng bộ ổ đĩa khi tải HTTP nhiều phần.
 
 ## Điểm mới
 
-- Tốc độ và thời gian còn lại ít dao động hơn khi dữ liệu về theo đợt. Biểu đồ ghi lại 60 giây gần nhất, kể cả khi thu nhỏ cửa sổ.
-- SuDM lưu tiến độ HTTP trong nền để tiếp tục báo số byte đã ghi trong lúc đồng bộ ổ đĩa.
-- Khi trùng tên, chọn **Lưu thành tệp mới** để giữ cả hai hoặc **Ghi đè** để thay thế tệp cũ. Hộp thoại hiển thị tên còn trống như `video (2).mp4`. Nhấn Esc để giữ cả hai.
+- Bảng tải hiển thị thời lượng tải và ngày giờ lưu xong tệp. Thời lượng bỏ qua lúc xếp hàng, tạm dừng và chờ xử lý tên trùng.
+- Giữ cách chia luồng cố định của 0.2.9. Mỗi luồng ghi trực tiếp vào đúng vị trí trong cùng một tệp tạm.
+- Khi có tiến độ mới, SuDM đồng bộ sau khoảng 10 giây, hoặc sau ít nhất 5 giây nếu đã ghi thêm 160 MiB.
+- SuDM vẫn đồng bộ khi tạm dừng, gặp lỗi hoặc hoàn tất. Nếu ứng dụng bị đóng đột ngột, phần cần tải lại có thể lớn hơn bản trước.
 
 ## Cập nhật
 

@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.2.13
+# Su Download Manager (SuDM) · 0.2.14
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -33,9 +33,11 @@ Chọn **Cập nhật và mở lại** để tải, kiểm tra SHA-256, giải n
 
 SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
 
-Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.13` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.14` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
 
 ## Tiến độ và thông báo
+
+Cột **Thời gian tải** cộng thời gian SuDM tải và hoàn thiện tệp theo giờ, phút, giây. Thời gian xếp hàng, tạm dừng và chờ bạn xử lý tên trùng được bỏ qua. Cột **Hoàn tất lúc** hiện giờ và ngày theo đồng hồ Windows khi SuDM lưu xong tệp. Lượt tải cũ chưa có dữ liệu thời gian sẽ hiện dấu **—**.
 
 Tốc độ tải và thời gian còn lại dựa trên số byte nhận được trong tối đa 3 giây gần nhất. Biểu đồ cập nhật mỗi giây, kể cả khi cửa sổ thu nhỏ. Khi tất cả lượt tải đã dừng hoặc hoàn tất, tốc độ hiện tại về 0. Biểu đồ vẫn giữ lịch sử 60 giây gần nhất.
 
@@ -44,6 +46,8 @@ Sau khi thêm tệp, SuDM mở hộp thoại tiến độ. Bấm **Chi tiết lu
 Với HTTP Range, SuDM dùng ngay số luồng bạn chọn nếu còn đủ phần để tải. Ví dụ, nếu bạn chọn 8 luồng, SuDM giữ tối đa 8 luồng trong suốt lượt tải. Khi chỉ còn 3 phần, tối đa 3 luồng tiếp tục làm việc. Tệp nhỏ hoặc lượt tải tiếp có thể dùng ít luồng hơn ngay từ đầu. SuDM không tự tăng giảm giới hạn theo tốc độ mạng.
 
 SuDM ghi mỗi phần vào đúng vị trí trong cùng một tệp tạm ngay khi nhận dữ liệu. Khi đủ các phần, ứng dụng đồng bộ dữ liệu rồi đổi tên tệp. Để giảm thời gian chờ cuối lượt, hãy để trống thư mục tạm hoặc chọn thư mục tạm cùng ổ với nơi lưu. Nếu hai thư mục ở hai ổ khác nhau, SuDM cần sao chép tệp sang ổ đích.
+
+Với HTTP Range, SuDM cho Windows thêm thời gian gom các lần ghi. Khi có dữ liệu mới, SuDM đồng bộ nền sau khoảng 10 giây, hoặc sớm hơn nếu đã qua ít nhất 5 giây và đã ghi thêm 160 MiB. Nếu ổ đĩa đang bận, mốc lưu có thể muộn hơn. Khi tạm dừng, gặp lỗi hoặc hoàn tất, ứng dụng đồng bộ riêng. Nếu mất điện hay ứng dụng bị đóng đột ngột, SuDM có thể phải tải lại dữ liệu sau mốc lưu thành công gần nhất.
 
 Sau khi tải xong, chọn **Mở tệp** hoặc **Mở thư mục** trong hộp thoại hoặc thông báo Windows. Giữ SuDM đang chạy để dùng nút trên thông báo. Một số loại tệp cần xác nhận trước khi mở. Có thể tắt riêng hộp thoại hoặc thông báo tại **Cài đặt → Tải xuống**. Windows cần cho phép SuDM hiển thị biểu ngữ thông báo. Khi gửi thông báo, SuDM đăng ký tên và biểu tượng trong `HKCU\Software\Classes\AppUserModelId\SuDM.SuDownloadManager`.
 
@@ -67,7 +71,7 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng và tiện ích 0.2.13** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.2.14** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
 
 SuDM chỉ cập nhật thư mục **extension** cạnh EXE đang chạy. Nếu có nhiều bản portable, mở **Tiện ích trình duyệt** trong app để xem và sao chép đúng đường dẫn. Nút **Tải lại** của trình duyệt đọc lại thư mục đã nạp. Nếu sai thư mục, tắt tiện ích cũ, nạp đúng thư mục rồi ghép nối lại.
 
@@ -125,6 +129,8 @@ cargo test --release --locked -- --ignored --skip packaged_update --skip direct:
 Các bài thử đánh dấu ignored cần mạng HTTPS, quyền kết nối localhost và bin đầy đủ. Bài thử popup của extension sử dụng linkedom với dữ liệu mô phỏng. Có thể dùng .\tools\package.ps1 -Offline nếu Cargo đã có đủ thư viện. Bản đóng gói nằm trong dist\SuDM và dist\SuDM-Windows-x64.zip. Khi sửa extension, chọn tải lại tiện ích rồi tải lại trang đang thử.
 
 Để thử bản nháp riêng trong `dist\draft`, chạy `tools\package.ps1 -Draft`, sau đó `tools\test-update.ps1 -Draft` và `cargo test --release --locked packaged_update -- --ignored`. Các bài cài đặt dùng thư mục tạm riêng.
+
+Để thử nhanh trên ổ chứa `target`, chạy `cargo test --release --locked paced_writes -- --ignored --nocapture`. Bài thử dùng 8 luồng, mô phỏng nguồn 32 MiB/s, ghi hơn 512 MiB vào tệp tạm và kiểm tra từng byte. Kết quả gồm tổng thời gian, thời gian từ lần ghi dữ liệu cuối đến khi đồng bộ xong và khoảng chờ ghi dài nhất. Đây là các mốc đo trong ứng dụng, không đo lượng ghi vật lý trên SSD.
 
 Để đo thời gian ghi và hoàn thiện tệp 6,9 GB, chạy `cargo test --release --locked large_ranges -- --ignored --nocapture` với ít nhất 14 GB trống trên ổ chứa `target`. Bài này mô phỏng nguồn 96 MiB/s và ghi thật lên đĩa. Bài `https_lanes` tải hai lần cùng một ZIP công khai từ GitHub để đối chiếu tốc độ 8 và 16 luồng cùng SHA-256, dùng khoảng 494 MiB lưu lượng.
 
