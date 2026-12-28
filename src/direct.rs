@@ -319,7 +319,7 @@ fn download_ranges(
         x.parts = parts;
         x.total = plan.size;
         x.bytes = initial;
-        x.speed = 0;
+        x.reset_speed();
     });
     let report = |lengths: &[u64], active: usize| {
         let bytes = lengths.iter().sum();
@@ -332,18 +332,15 @@ fn download_ranges(
                 part.bytes = length;
             }
         });
-        bytes
     };
-    let mut saved = ranges::SavePoint::new(initial);
-    let result = transfer::run(
+    let result = ranges.run(
         workers,
         pending,
         |i| fetch(&ranges, i),
-        |active| {
+        |active, lengths| {
             j.check()?;
-            let lengths = ranges.snapshot();
-            let bytes = report(&lengths, active);
-            saved.flush_if_due(&ranges, &lengths, bytes)
+            report(lengths, active);
+            Ok(())
         },
     );
     let final_counts = ranges.snapshot();
@@ -394,6 +391,7 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
             x.total = size.unwrap_or(0);
             x.set_name(n.clone());
             x.bytes = 0;
+            x.reset_speed();
         });
         let path = j.work().join("single");
         copy_body(probe, File::create(&path)?, size, m, j, 0)?;

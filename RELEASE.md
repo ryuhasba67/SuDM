@@ -1,12 +1,10 @@
-SuDM khôi phục cách chia luồng tải HTTP của bản 0.2.10 và giữ cách ghi trực tiếp từng phần trong lúc tải.
+SuDM hiển thị tốc độ trung bình trong 3 giây gần nhất và hỏi cách lưu khi trùng tên tệp.
 
 ## Điểm mới
 
-- Bấm mũi tên cạnh nút tải trên TikTok hoặc Douyin để xem các nguồn có dấu hiệu không watermark ở đầu danh sách. Tiện ích dựa vào địa chỉ và tên tệp khi có thông tin phân biệt.
-- SuDM dùng ngay số luồng đã chọn khi còn đủ phần để tải. Ứng dụng không tự thay đổi giới hạn theo tốc độ mạng.
-- Luồng nào tải xong sẽ nhận phần tiếp theo ngay cả khi SuDM đang lưu tiến độ.
-- Mỗi phần vẫn được ghi vào đúng vị trí trong cùng một tệp tạm. Khi thư mục tạm cùng ổ với nơi lưu, SuDM chỉ cần đồng bộ dữ liệu và đổi tên tệp sau khi tải đủ.
-- SuDM lưu tiến độ từng phần để tiếp tục sau khi bị ngắt. Các lượt tải dở từ bản trước có thể tiếp tục nếu máy chủ xác nhận tệp vẫn khớp.
+- Tốc độ và thời gian còn lại ít dao động hơn khi dữ liệu về theo đợt. Biểu đồ ghi lại 60 giây gần nhất, kể cả khi thu nhỏ cửa sổ.
+- SuDM lưu tiến độ HTTP trong nền để tiếp tục báo số byte đã ghi trong lúc đồng bộ ổ đĩa.
+- Khi trùng tên, chọn **Lưu thành tệp mới** để giữ cả hai hoặc **Ghi đè** để thay thế tệp cũ. Hộp thoại hiển thị tên còn trống như `video (2).mp4`. Nhấn Esc để giữ cả hai.
 
 ## Cập nhật
 

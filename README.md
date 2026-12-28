@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.2.12
+# Su Download Manager (SuDM) · 0.2.13
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -15,7 +15,9 @@ Trong **Thêm liên kết** và hộp thoại nhận từ trình duyệt, **Lưu
 
 ## Tên, dung lượng và chế độ tải
 
-SuDM dò thông tin trong nền khi bạn nhập liên kết hoặc gửi từ tiện ích. Số có dấu **≈** là ước tính. Một số nguồn phát trực tiếp hoặc chia đoạn chỉ cho biết kích thước khi tải. Bạn vẫn có thể bắt đầu khi đang dò. Tên đã sửa được giữ khi tạm dừng và tiếp tục. Với video ghép từ nhiều luồng, SuDM dùng đuôi tệp đúng với định dạng đầu ra. Tệp trùng tên được thêm số thứ tự.
+SuDM dò thông tin trong nền khi bạn nhập liên kết hoặc gửi từ tiện ích. Số có dấu **≈** là ước tính. Một số nguồn phát trực tiếp hoặc chia đoạn chỉ cho biết kích thước khi tải. Bạn vẫn có thể bắt đầu khi đang dò. Tên đã sửa được giữ khi tạm dừng và tiếp tục. Với video ghép từ nhiều luồng, SuDM dùng đuôi tệp đúng với định dạng đầu ra.
+
+Khi tải xong, nếu tên cuối cùng trùng với tệp trong thư mục đích, SuDM hỏi trước khi lưu. **Lưu thành tệp mới** giữ tệp cũ và thêm số đầu tiên còn trống trước đuôi tệp, chẳng hạn `video (1).mp4` hoặc `video (2).mp4`. Nhấn **Esc** cũng giữ cả hai. **Ghi đè** thay thế tệp cũ. Nếu tệp đã thay đổi trong lúc bạn chọn, SuDM kiểm tra lại và hỏi lại khi cần. SuDM không cho ghi đè thư mục hoặc liên kết.
 
 - **Tự động (đề xuất)** dùng thông tin từ trình duyệt và phản hồi máy chủ để chọn cách tải. Bấm dòng có biểu tượng thông tin dưới chế độ để xem giải thích.
 - **Tệp trực tiếp** lưu nguyên bản ảnh, tài liệu, tệp nén hoặc video có địa chỉ tệp riêng. Máy chủ cho phép thì SuDM chia tệp thành nhiều phần để tải song song.
@@ -31,9 +33,11 @@ Chọn **Cập nhật và mở lại** để tải, kiểm tra SHA-256, giải n
 
 SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
 
-Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.12` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.13` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
 
 ## Tiến độ và thông báo
+
+Tốc độ tải và thời gian còn lại dựa trên số byte nhận được trong tối đa 3 giây gần nhất. Biểu đồ cập nhật mỗi giây, kể cả khi cửa sổ thu nhỏ. Khi tất cả lượt tải đã dừng hoặc hoàn tất, tốc độ hiện tại về 0. Biểu đồ vẫn giữ lịch sử 60 giây gần nhất.
 
 Sau khi thêm tệp, SuDM mở hộp thoại tiến độ. Bấm **Chi tiết luồng** để mở rộng hoặc thu gọn. Mỗi dòng cho biết tiến độ của một phần HTTP. Với tệp lớn hỗ trợ Range, luồng rảnh nhận phần kế tiếp trong hàng đợi. Số phần có thể lớn hơn số luồng. Rê chuột lên dòng để xem phạm vi byte nếu biết kích thước. Với video do yt-dlp xử lý, SuDM hiển thị số phân đoạn khi nguồn cung cấp dữ liệu. Bấm **Ẩn** để tiếp tục tải trong cửa sổ chính.
 
@@ -63,7 +67,7 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng và tiện ích 0.2.12** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.2.13** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
 
 SuDM chỉ cập nhật thư mục **extension** cạnh EXE đang chạy. Nếu có nhiều bản portable, mở **Tiện ích trình duyệt** trong app để xem và sao chép đúng đường dẫn. Nút **Tải lại** của trình duyệt đọc lại thư mục đã nạp. Nếu sai thư mục, tắt tiện ích cũ, nạp đúng thư mục rồi ghép nối lại.
 

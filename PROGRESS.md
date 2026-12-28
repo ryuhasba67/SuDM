@@ -1,5 +1,14 @@
 # Tiến độ Su Download Manager
 
+## 28/12/2026 · SuDM 0.2.13, đo tốc độ và hỏi khi trùng tên
+
+- Đã đối chiếu `main` trên GitHub tại a46150d, bản công khai v0.2.12. Chạy lại kiểm tra định dạng, 44 bài Rust mặc định và kiểm tra tiện ích trước khi tạo tag `v0.2.13`. Workflow đóng gói lại trên Windows và so sánh SHA-256 của ZIP trên GitHub trước khi công bố. ZIP thử trên máy có thể khác ZIP phát hành.
+
+- Từ a46150d trên `draft/http-range-writes`. Bộ lập lịch lấy mẫu khoảng 150 ms, tính tốc độ trên tối đa 3 giây và ghi lịch sử 60 giây độc lập với nhịp vẽ. Đặt lại khi tạm dừng, tiếp tục, bộ đếm giảm hoặc hoàn tất. Giữ luồng HTTP cố định và cách ghi trực tiếp. Một luồng riêng lưu tiến độ từng tệp, bỏ qua mốc trung gian nếu lần đồng bộ trước còn bận, chờ xong trước khi lưu cuối.
+- Chạy `cargo test --release --locked --offline https_ -- --ignored --nocapture --test-threads=1` đạt cả hai bài. ZIP 258.833.266 byte khớp SHA-256 ở 8 và 16 luồng, đạt 29,1 và 30,4 MiB/s. Ở 16 luồng, ba khoảng liên tiếp cho 52,5 / 43,0 / 33,3 MiB/s, tốc độ trung bình trượt tương ứng 44,1 / 43,7 / 42,8 MiB/s. Chưa có nguồn cụ thể để tái hiện biểu đồ người dùng. Bài `disk_layouts --ignored --nocapture` ghi 512 MiB + 113 byte ở 32 MiB/s, đọc lại đúng dữ liệu, thời gian cuối lượt 0,236 giây với 8 luồng và 0,267 giây với 16 luồng.
+- Hỏi khi tên và thư mục cuối trùng mục có sẵn. Ghi đè cần lựa chọn rõ ràng và kiểm tra lại định danh, thời gian sửa. Lưu mới hoặc Esc lấy số còn trống, không thay tệp khác khi có tranh chấp. Đã thử cả hai nút với egui, xem ảnh dựng từ dữ liệu mẫu, thử Esc, dừng khi chờ, tên (1) và (2), đổi tệp khi đang hỏi và sao chép từ ổ D sang C. Chưa thao tác trên EXE thật do người dùng đang chạy SuDM.
+- Đạt `cargo fmt --check`, `cargo test --release --locked --offline` (44 đạt, 10 bỏ qua mặc định), `cargo build --release --locked --offline`, Deno `check --cached-only`, `run --cached-only --allow-read tools/check-ui.js`, `tools/package.ps1 -Draft -Offline`, `packaged_update` và cả 5 trường hợp của `tools/test-update.ps1 -Draft`. Gói `dist/draft/SuDM-Windows-x64.zip` có SHA-256 `444a0c1f2d6f4f7238f9a487f33e619de6b9ff62ed98baec36a5bf2682186ae5`. Chưa thay ứng dụng đang dùng hoặc phát hành lên GitHub.
+
 ## 28/12/2026 · SuDM 0.2.12, luồng HTTP cố định và danh sách nguồn TikTok, Douyin
 
 - Trên `draft/http-range-writes` từ 42f8a9d, bỏ tự dò tốc độ và tăng giảm luồng của 0.2.11. Dùng lại nhóm luồng cố định, hàng đợi chung và bộ đệm 128 KiB của 0.2.10. Luồng rảnh lấy phần tiếp theo ngay cả khi đang lưu tiến độ. Giữ ghi trực tiếp vào `payload.part`, lưu `ranges.json` và tiếp tục các phần cũ. Mặc định vẫn là 8 luồng.

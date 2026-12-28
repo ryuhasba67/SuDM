@@ -6,10 +6,7 @@ use crate::{
 };
 use Status::*;
 use egui::*;
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, time::Duration};
 
 mod dialog;
 mod download_form;
@@ -292,8 +289,7 @@ pub struct Desktop {
     edit: Category,
     edit_folder: String,
     message: String,
-    trace: Vec<u64>,
-    tick: Instant,
+    trace: [u64; 60],
 }
 impl Desktop {
     pub fn new(ctx: &Context, manager: Shared, online: bool) -> Self {
@@ -359,8 +355,7 @@ impl Desktop {
             edit: Category::default(),
             edit_folder: String::new(),
             message: String::new(),
-            trace: vec![0; 60],
-            tick: Instant::now(),
+            trace: [0; 60],
         }
     }
     pub fn close(&mut self) {
@@ -421,8 +416,9 @@ impl Desktop {
                 self.browser = inputs;
             }
         }
-        let (settings, jobs, warning) = {
+        let (settings, jobs, warning, collision) = {
             let mut m = self.manager.lock().unwrap();
+            self.trace = m.trace.values;
             if !self.standalone && self.modal.is_none() && self.draft.is_none() && !self.exiting {
                 self.modal = m.pending.take().map(Dialog::Detail);
             }
@@ -445,6 +441,7 @@ impl Desktop {
                 } else {
                     std::mem::take(&mut m.warning)
                 },
+                m.collisions.front().cloned(),
             )
         };
         if !warning.is_empty() {
@@ -496,7 +493,7 @@ impl Desktop {
             }
             return;
         }
-        if self.modal.is_none() && self.draft.is_none() {
+        if collision.is_none() && self.modal.is_none() && self.draft.is_none() {
             if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::N)) {
                 self.add_dialog()
             }
@@ -516,7 +513,9 @@ impl Desktop {
                     self.home(ui, r, c, &settings, &jobs)
                 }
             });
-        if let Some(dlg) = self.modal.clone() {
+        if let Some(conflict) = collision.filter(|_| !self.exiting) {
+            self.collision_dialog(&ctx, conflict, c);
+        } else if let Some(dlg) = self.modal.clone() {
             self.dialog(&ctx, dlg, c, &settings, &jobs)
         } else if !self.message.is_empty() || self.exiting {
             let msg = if self.exiting {
@@ -909,11 +908,6 @@ impl Desktop {
                 });
         }
         let speed = jobs.iter().map(|j| j.speed).sum::<u64>();
-        if self.tick.elapsed() >= Duration::from_secs(1) {
-            self.trace.rotate_left(1);
-            self.trace[59] = speed;
-            self.tick = Instant::now()
-        }
         box_bg(ui, rect(x, h - 105., end - x, 81.), c);
         for (xx, ic, label, val) in [
             (

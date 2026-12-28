@@ -52,32 +52,52 @@ pub(super) struct Ranges {
     lengths: Vec<AtomicU64>,
 }
 
-pub(super) struct SavePoint {
-    time: Instant,
-    bytes: u64,
-}
-impl SavePoint {
-    pub fn new(bytes: u64) -> Self {
-        Self {
-            time: Instant::now(),
-            bytes,
-        }
-    }
-    pub fn flush_if_due(&mut self, ranges: &Ranges, counts: &[u64], total: u64) -> Result<()> {
-        let elapsed = self.time.elapsed();
-        let delta = total - self.bytes;
-        if delta > 0
-            && (elapsed >= Duration::from_secs(4)
-                || (delta >= 96 * 1024 * 1024 && elapsed >= Duration::from_secs(1)))
-        {
-            ranges.checkpoint(counts)?;
-            *self = Self::new(total);
-        }
-        Ok(())
-    }
-}
-
 impl Ranges {
+    // Flush in the background. A slow disk must not prevent the coordinator from
+    // reporting newly written bytes or observing a pause. Join before the final save.
+    pub fn run(
+        &self,
+        workers: usize,
+        pending: Vec<usize>,
+        download: impl Fn(usize) -> Result<()> + Sync,
+        mut report: impl FnMut(usize, &[u64]) -> Result<()>,
+    ) -> Result<()> {
+        use std::{sync::mpsc, thread};
+        let mut saved: u64 = self.snapshot().iter().sum();
+        let mut last = Instant::now();
+        thread::scope(|scope| {
+            let (tx, rx) = mpsc::sync_channel::<Vec<u64>>(0);
+            let writer = scope.spawn(move || -> Result<()> {
+                for counts in rx {
+                    self.checkpoint(&counts)?;
+                }
+                Ok(())
+            });
+            let result = super::transfer::run(workers, pending, download, |active| {
+                let counts = self.snapshot();
+                report(active, &counts)?;
+                let total: u64 = counts.iter().sum();
+                let delta = total.saturating_sub(saved);
+                let elapsed = last.elapsed();
+                if delta > 0
+                    && (elapsed >= Duration::from_secs(4)
+                        || (delta >= 96 * 1024 * 1024 && elapsed >= Duration::from_secs(1)))
+                {
+                    // Skip a busy writer rather than queue stale snapshots.
+                    if tx.try_send(counts).is_ok() {
+                        saved = total;
+                        last = Instant::now();
+                    }
+                }
+                ensure!(!writer.is_finished(), "Không lưu được tiến độ tải");
+                Ok(())
+            });
+            drop(tx);
+            writer.join().unwrap()?;
+            result
+        })
+    }
+
     pub fn open(
         work: &Path,
         size: u64,

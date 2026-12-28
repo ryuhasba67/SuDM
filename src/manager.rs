@@ -13,7 +13,12 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+mod collision;
+#[cfg(test)]
+pub(crate) use collision::ask;
 mod files;
+mod speed;
+pub(crate) use collision::{Collision, Decision, publish};
 pub(crate) use files::file_identity;
 
 pub type Shared = Arc<Mutex<Manager>>;
@@ -76,9 +81,13 @@ pub struct Job {
     #[serde(skip)]
     stop: Arc<AtomicBool>,
     #[serde(skip)]
-    sample: Option<(Instant, u64)>,
+    meter: speed::Meter,
 }
 impl Job {
+    pub fn reset_speed(&mut self) {
+        self.speed = 0;
+        self.meter = Default::default();
+    }
     pub fn has_file_stamp(&self) -> bool {
         self.file_stamp.is_some()
     }
@@ -180,6 +189,12 @@ impl Settings {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Manager {
+    #[serde(skip)]
+    pub trace: speed::Trace,
+    #[serde(skip)]
+    pub collisions: std::collections::VecDeque<Collision>,
+    #[serde(skip)]
+    pub focus_collision: bool,
     #[serde(skip)]
     pub updates: crate::update::Updates,
     #[serde(skip)]
@@ -435,6 +450,9 @@ impl Manager {
                 })
                 .context("Không tìm thấy thư mục tải xuống")?;
             Self {
+                trace: Default::default(),
+                collisions: Default::default(),
+                focus_collision: false,
                 updates: Default::default(),
                 extension_version: None,
                 last_version: String::new(),
@@ -652,7 +670,7 @@ impl Manager {
                 parts: vec![],
                 fragments: None,
                 stop: Default::default(),
-                sample: None,
+                meter: Default::default(),
             },
         );
         Ok(())
@@ -681,6 +699,7 @@ impl Manager {
             }
             match (action, &j.status) {
                 ("pause", Running) => {
+                    j.reset_speed();
                     j.stop.store(true, Ordering::Relaxed);
                     j.status = Pausing
                 }
@@ -723,24 +742,14 @@ pub fn schedule(shared: Shared) {
             crate::update::tick(&shared, &mut m, &notifications);
             let default_lanes = m.settings.lanes;
             let ipv4 = m.settings.ipv4;
-            for j in &mut m.jobs {
-                if j.status != Running {
-                    continue;
-                }
-                let (time, bytes) = j.sample.get_or_insert((Instant::now(), j.bytes));
-                let elapsed = time.elapsed().as_secs_f64();
-                if elapsed >= 1.0 {
-                    j.speed = (j.bytes.saturating_sub(*bytes) as f64 / elapsed) as u64;
-                    j.sample = Some((Instant::now(), j.bytes))
-                }
-            }
+            m.sample_speed(Instant::now());
             while m.active() < m.settings.parallel.clamp(1, 6) {
                 let Some(j) = m.jobs.iter_mut().rev().find(|j| j.status == Queued) else {
                     break;
                 };
                 j.stop = Default::default();
                 j.status = Running;
-                j.sample = None;
+                j.reset_speed();
                 j.lanes = 0;
                 let lanes = j.lane_limit.unwrap_or(default_lanes).clamp(1, 16);
                 j.ipv4 = ipv4;
@@ -753,7 +762,7 @@ pub fn schedule(shared: Shared) {
                     let mut m = shared.lock().unwrap();
                     let mut completed = None;
                     if let Some(job) = m.jobs.iter_mut().find(|o| o.id == j.id) {
-                        job.speed = 0;
+                        job.reset_speed();
                         match result {
                             Ok((name, len, folder, category)) => {
                                 job.folder = folder;
@@ -793,6 +802,7 @@ pub fn schedule(shared: Shared) {
     });
 }
 fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, PathBuf, String)> {
+    let choose = |path: &Path, alt: &str, replace| collision::ask(m, j, path, alt, replace);
     fs::create_dir_all(j.work()).context("Không tạo được thư mục tải")?;
     let (file, name) = if j.media {
         crate::media::download(m, j, lanes)?
@@ -805,15 +815,20 @@ fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, PathBuf, Strin
                 update(m, j, |job| job.media = true);
                 let (path, name) = crate::media::download(m, &video, lanes)?;
                 video.check()?;
-                return finish(&video, path, &name);
+                return finish(&video, path, &name, &choose);
             }
             other => other?,
         }
     };
     j.check()?;
-    finish(j, file, &name)
+    finish(j, file, &name, &choose)
 }
-pub(crate) fn finish(j: &Job, file: PathBuf, name: &str) -> Result<(String, u64, PathBuf, String)> {
+pub(crate) fn finish(
+    j: &Job,
+    file: PathBuf,
+    name: &str,
+    choose: &impl Fn(&Path, &str, bool) -> Result<Decision>,
+) -> Result<(String, u64, PathBuf, String)> {
     let name = j.output_name(name);
     let (folder, category) = j
         .route
@@ -822,7 +837,7 @@ pub(crate) fn finish(j: &Job, file: PathBuf, name: &str) -> Result<(String, u64,
         .unwrap_or_else(|| (j.folder.clone(), j.category.clone()));
     fs::create_dir_all(&folder).context("Không tạo được thư mục đích")?;
     let len = file.metadata()?.len();
-    let name = match publish(&file, &folder, &name) {
+    let name = match publish(&file, &folder, &name, choose) {
         Ok(n) => n,
         Err(e)
             if e.downcast_ref::<std::io::Error>()
@@ -843,7 +858,7 @@ pub(crate) fn finish(j: &Job, file: PathBuf, name: &str) -> Result<(String, u64,
                 out.sync_all()?;
                 ensure!(out.metadata()?.len() == len, "Sao chép chưa đầy đủ");
                 drop(out);
-                publish(&part, &folder, &name)
+                publish(&part, &folder, &name, choose)
             })();
             if result.is_err() {
                 let _ = fs::remove_file(&part);
@@ -854,38 +869,4 @@ pub(crate) fn finish(j: &Job, file: PathBuf, name: &str) -> Result<(String, u64,
     };
     let _ = fs::remove_dir_all(j.work());
     Ok((name, len, folder, category))
-}
-// Windows MoveFileW refuses to replace an existing destination, including races with other jobs.
-pub(crate) fn publish(file: &Path, folder: &Path, name: &str) -> Result<String> {
-    use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MoveFileW(src: *const u16, dest: *const u16) -> i32;
-    }
-    fn wide(path: &Path) -> Vec<u16> {
-        path.as_os_str().encode_wide().chain([0]).collect()
-    }
-    let src = wide(file);
-    let p = Path::new(name);
-    let stem = p.file_stem().unwrap().to_string_lossy();
-    let ext = p
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    for i in 0..10000 {
-        let n = if i == 0 {
-            name.to_owned()
-        } else {
-            format!("{stem} ({i}){ext}")
-        };
-        let dest = wide(&folder.join(&n));
-        if unsafe { MoveFileW(src.as_ptr(), dest.as_ptr()) } != 0 {
-            return Ok(n);
-        }
-        let e = std::io::Error::last_os_error();
-        if e.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(e.into());
-        }
-    }
-    bail!("Quá nhiều tệp trùng tên")
 }

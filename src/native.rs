@@ -333,7 +333,8 @@ impl ApplicationHandler for Host {
                 if restart {
                     m.closing = true;
                 }
-                (restart, std::mem::take(&mut m.updates.focus))
+                let collision = std::mem::take(&mut m.focus_collision) && !m.collisions.is_empty();
+                (restart, std::mem::take(&mut m.updates.focus) || collision)
             };
             if restart {
                 self.exit();

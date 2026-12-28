@@ -169,49 +169,42 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
             || Ok(()),
         )?)
     };
-    let mut saved = ranges::SavePoint::new(0);
     let received = std::sync::atomic::AtomicU64::new(0);
     let last = Mutex::new(start);
-    transfer::run(
-        limit,
-        (0..plan.count).collect(),
-        |i| -> Result<()> {
-            let (a, b) = plan.bounds(i);
-            let mut file = if let Some(out) = &output {
-                out.writer(i)?
-            } else {
-                File::create_new(work.0.join(i.to_string()))?
-            };
-            let data = vec![i as u8 + 1; 128 * 1024];
-            let mut left = b - a;
-            while left > 0 {
-                let n = left.min(data.len() as u64);
-                if rate > 0 {
-                    let end = received.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n;
-                    let due = Duration::from_secs_f64(end as f64 / rate as f64);
-                    thread::sleep(due.saturating_sub(start.elapsed()));
-                }
-                file.write_all(&data[..n as usize])?;
-                if let Some(out) = &output {
-                    out.advance(i, n);
-                }
-                left -= n;
+    let pending = (0..plan.count).collect();
+    let download = |i| -> Result<()> {
+        let (a, b) = plan.bounds(i);
+        let mut file = if let Some(out) = &output {
+            out.writer(i)?
+        } else {
+            File::create_new(work.0.join(i.to_string()))?
+        };
+        let data = vec![i as u8 + 1; 128 * 1024];
+        let mut left = b - a;
+        while left > 0 {
+            let n = left.min(data.len() as u64);
+            if rate > 0 {
+                let end = received.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n;
+                let due = Duration::from_secs_f64(end as f64 / rate as f64);
+                thread::sleep(due.saturating_sub(start.elapsed()));
             }
-            if legacy {
-                file.sync_data()?;
-            }
-            *last.lock().unwrap() = Instant::now();
-            Ok(())
-        },
-        |_| {
+            file.write_all(&data[..n as usize])?;
             if let Some(out) = &output {
-                let counts = out.snapshot();
-                let total = counts.iter().sum();
-                saved.flush_if_due(out, &counts, total)?;
+                out.advance(i, n);
             }
-            Ok(())
-        },
-    )?;
+            left -= n;
+        }
+        if legacy {
+            file.sync_data()?;
+        }
+        *last.lock().unwrap() = Instant::now();
+        Ok(())
+    };
+    if let Some(out) = &output {
+        out.run(limit, pending, download, |_, _| Ok(()))?;
+    } else {
+        transfer::run(limit, pending, download, |_| Ok(()))?;
+    }
     let path = if let Some(out) = output {
         out.finish()?
     } else {

@@ -252,6 +252,96 @@ impl Desktop {
             self.act("rotate", "")
         }
     }
+    pub(super) fn collision_dialog(
+        &self,
+        ctx: &Context,
+        conflict: crate::manager::Collision,
+        c: Palette,
+    ) {
+        use crate::manager::Decision;
+        let mut answer = None;
+        let modal = Modal::new(Id::new(("file-collision", conflict.id)))
+            .frame(
+                Frame::new()
+                    .inner_margin(22)
+                    .corner_radius(15)
+                    .stroke(Stroke::new(1_f32, c.line))
+                    .fill(c.side),
+            )
+            .backdrop_color(C::from_black_alpha(158))
+            .show(ctx, |ui| {
+                ui.set_width(478.);
+                heading(ui, "file", "Tệp trùng tên", c);
+                ui.add_space(6.);
+                ui.label("Đã có tệp cùng tên tại nơi lưu. Bạn muốn lưu thế nào?");
+                ScrollArea::vertical().max_height(244.).show(ui, |ui| {
+                    card(ui, c, |ui| {
+                        let name = conflict
+                            .path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy();
+                        ui.add(Label::new(RichText::new(name).font(bold(15.))).wrap());
+                        if let Some(folder) = conflict.path.parent() {
+                            ui.add(
+                                Label::new(
+                                    RichText::new(folder.display().to_string()).color(c.sub),
+                                )
+                                .wrap(),
+                            );
+                        }
+                        ui.separator();
+                        ui.label("Tên mới nếu giữ cả hai");
+                        ui.add(
+                            Label::new(RichText::new(&conflict.alternative).color(c.gold)).wrap(),
+                        );
+                    })
+                });
+                if conflict.can_replace {
+                    ui.colored_label(c.red, "Ghi đè sẽ thay thế tệp cũ bằng tệp vừa tải.");
+                } else {
+                    hint(ui, "Không thể ghi đè mục này. Hãy lưu thành tệp mới.", c);
+                }
+                ui.add_space(8.);
+                let (a, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+                if conflict.can_replace
+                    && chip(
+                        ui,
+                        rect(a.left(), a.top(), 118., 36.),
+                        "",
+                        "Ghi đè",
+                        false,
+                        c,
+                    )
+                    .clicked()
+                {
+                    answer = Some(Decision::Replace);
+                }
+                if chip(
+                    ui,
+                    rect(a.right() - 181., a.top(), 181., 36.),
+                    "copy",
+                    "Lưu thành tệp mới",
+                    true,
+                    c,
+                )
+                .clicked()
+                {
+                    answer = Some(Decision::KeepBoth);
+                }
+            });
+        if modal.should_close() {
+            answer = Some(Decision::KeepBoth);
+        }
+        if let Some(choice) = answer {
+            self.manager
+                .lock()
+                .unwrap()
+                .answer_collision(conflict.id, choice);
+            ctx.request_repaint();
+        }
+    }
     pub(super) fn dialog(
         &mut self,
         ctx: &Context,

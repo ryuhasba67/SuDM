@@ -621,7 +621,9 @@ fn custom_download_name_survives_headers_reload_and_publish() -> Result<()> {
     fs::write(j.folder.join("Bản vẽ.pdf"), "old")?;
     let part = j.work().join("0");
     fs::write(&part, "new")?;
-    let (name, _, _, _) = manager::finish(j, part, "server.zip")?;
+    let (name, _, _, _) = manager::finish(j, part, "server.zip", &|_, _, _| {
+        Ok(manager::Decision::KeepBoth)
+    })?;
     assert_eq!(name, "Bản vẽ (1).pdf");
     assert_eq!(fs::read(j.folder.join("Bản vẽ.pdf"))?, b"old");
     let mut video = input("https://example.org/embed/v/test");
@@ -760,7 +762,9 @@ fn custom_folder_survives_rename_restart_and_publish() -> Result<()> {
     fs::create_dir_all(j.work())?;
     let file = j.work().join("single");
     fs::write(&file, b"abc")?;
-    let (name, _, folder, category) = manager::finish(&j, file, "final.zip")?;
+    let (name, _, folder, category) = manager::finish(&j, file, "final.zip", &|_, _, _| {
+        Ok(manager::Decision::KeepBoth)
+    })?;
     assert_eq!(folder, dest);
     assert_eq!(category, "Tệp nén");
     assert_eq!(fs::read(dest.join(name))?, b"abc");
@@ -782,13 +786,196 @@ fn final_name_uses_original_rules() -> Result<()> {
     fs::create_dir_all(j.work())?;
     let file = j.work().join("single");
     fs::write(&file, b"abc")?;
-    let (name, len, folder, cat) = manager::finish(&j, file, "archive.ZIP")?;
+    let (name, len, folder, cat) = manager::finish(&j, file, "archive.ZIP", &|_, _, _| {
+        Ok(manager::Decision::KeepBoth)
+    })?;
     assert_eq!(folder, tmp.0.join("Compressed"));
     assert_eq!(cat, "Tệp nén");
     assert_eq!(len, 3);
     assert_eq!(fs::read(folder.join(name))?, b"abc");
     Ok(())
 }
+#[test]
+fn speed_trace_tracks_running_jobs_without_ui_frames() -> Result<()> {
+    let tmp = Sandbox::new();
+    let shared = tmp.queue();
+    let mut q = shared.lock().unwrap();
+    q.add(input("https://example.org/a.bin"))?;
+    q.add(input("https://example.org/b.bin"))?;
+    for job in &mut q.jobs {
+        job.status = Status::Running;
+    }
+    let start = std::time::Instant::now();
+    for step in 0..=30 {
+        let ms = step * 153;
+        q.jobs[0].bytes = ms;
+        q.jobs[1].bytes = ms * 2;
+        q.sample_speed(start + std::time::Duration::from_millis(ms));
+    }
+    assert_eq!(&q.trace.values[56..], &[3000; 4]);
+    q.action("pause", "")?;
+    q.sample_speed(start + std::time::Duration::from_millis(5100));
+    assert_eq!(q.trace.values[59], 0);
+    assert!(q.jobs.iter().all(|j| j.speed == 0));
+    Ok(())
+}
+
+#[test]
+fn collision_dialog_keeps_or_replaces_only_the_chosen_file() -> Result<()> {
+    use egui::{Event, Modifiers};
+    for label in ["Lưu thành tệp mới", "Ghi đè", "Escape", "pause"] {
+        let tmp = Sandbox::new();
+        let m = tmp.queue();
+        let job = {
+            let mut q = m.lock().unwrap();
+            q.add(input("https://example.org/demo.bin"))?;
+            q.jobs[0].status = Status::Running;
+            q.jobs[0].clone()
+        };
+        let original = tmp.0.join("demo.bin");
+        let first = tmp.0.join("demo (1).bin");
+        let second = tmp.0.join("demo (2).bin");
+        fs::write(&original, b"old")?;
+        fs::write(&first, b"keep")?;
+        fs::create_dir_all(job.work())?;
+        let part = job.work().join("payload.part");
+        fs::write(&part, b"new")?;
+        let shared = m.clone();
+        let task = thread::spawn(move || {
+            manager::finish(&job, part, "demo.bin", &|path, alt, replace| {
+                manager::ask(&shared, &job, path, alt, replace)
+            })
+        });
+        let start = std::time::Instant::now();
+        while m.lock().unwrap().collisions.is_empty() {
+            assert!(!task.is_finished() && start.elapsed() < std::time::Duration::from_secs(5));
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(fs::read(&original)?, b"old");
+        if label == "pause" {
+            m.lock().unwrap().action("pause", "")?;
+            assert!(task.join().unwrap().is_err());
+            assert!(m.lock().unwrap().collisions.is_empty());
+            assert_eq!(fs::read(&original)?, b"old");
+            continue;
+        }
+        let ctx = egui::Context::default();
+        let mut app = ui::Desktop::new(&ctx, m.clone(), true);
+        let mut frame = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(880., 565.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame(ui),
+            )
+        };
+        frame(vec![]);
+        frame(vec![]);
+        let output = frame(vec![]);
+        let labels: std::collections::HashMap<_, _> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text(), t.pos + t.galley.size() * 0.5)),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains_key("demo (2).bin"));
+        if label == "Escape" {
+            frame(vec![Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        } else {
+            let pos = labels[label];
+            let click = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![Event::PointerMoved(pos), click(true)]);
+            frame(vec![click(false)]);
+        }
+        assert!(m.lock().unwrap().collisions.is_empty());
+        let (saved, _, _, _) = task.join().unwrap()?;
+        assert_eq!(fs::read(&first)?, b"keep");
+        if label == "Ghi đè" {
+            assert_eq!(saved, "demo.bin");
+            assert_eq!(fs::read(original)?, b"new");
+            assert!(!second.exists());
+        } else {
+            assert_eq!(saved, "demo (2).bin");
+            assert_eq!(fs::read(original)?, b"old");
+            assert_eq!(fs::read(second)?, b"new");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn collision_with_separate_temp_folder_asks_only_once() -> Result<()> {
+    let tmp = Sandbox::new();
+    let shared = tmp.queue();
+    let mut q = shared.lock().unwrap();
+    q.settings.temp = std::env::current_dir()?.join("target");
+    q.add_as(input("https://example.org/demo.bin"), Some(0))?;
+    let job = &q.jobs[0];
+    let work = Sandbox(job.work());
+    fs::create_dir(&work.0)?;
+    let file = work.0.join("payload.part");
+    let dest = tmp.0.join("demo.bin");
+    fs::write(&file, b"new")?;
+    fs::write(&dest, b"old")?;
+    let asked = std::cell::Cell::new(false);
+    let result = manager::finish(job, file, "demo.bin", &|path, _, replace| {
+        assert!(!asked.replace(true) && replace);
+        assert_eq!(path, dest);
+        assert_eq!(fs::read(path)?, b"old");
+        Ok(manager::Decision::Replace)
+    })?;
+    assert!(asked.get());
+    assert_eq!(result.0, "demo.bin");
+    assert_eq!(fs::read(&dest)?, b"new");
+    Ok(())
+}
+
+#[test]
+fn collision_rechecks_target_and_reserves_suffix_without_overwriting() -> Result<()> {
+    let tmp = Sandbox::new();
+    let part = tmp.0.join("payload.part");
+    fs::write(&part, b"new")?;
+    let original = tmp.0.join("demo.bin");
+    fs::write(&original, b"old")?;
+    let calls = std::cell::Cell::new(0);
+    let result = manager::publish(&part, &tmp.0, "demo.bin", &|path, alt, replace| {
+        assert!(replace);
+        assert_eq!(alt, "demo (1).bin");
+        calls.set(calls.get() + 1);
+        if calls.get() == 1 {
+            fs::rename(path, tmp.0.join("moved.bin"))?;
+            fs::write(path, b"changed")?;
+            return Ok(manager::Decision::Replace);
+        }
+        fs::write(tmp.0.join(alt), b"concurrent")?;
+        Ok(manager::Decision::KeepBoth)
+    })?;
+    assert_eq!(calls.get(), 2);
+    assert_eq!(result, "demo (2).bin");
+    assert_eq!(fs::read(original)?, b"changed");
+    assert_eq!(fs::read(tmp.0.join("demo (1).bin"))?, b"concurrent");
+    assert_eq!(fs::read(tmp.0.join(result))?, b"new");
+    Ok(())
+}
+
 #[test]
 fn combining_and_collision() -> Result<()> {
     let tmp = Sandbox::new();
@@ -807,7 +994,9 @@ fn combining_and_collision() -> Result<()> {
     )?;
     let path = direct::test_resume(&j, 11, "old")?;
     fs::write(tmp.0.join("file.bin"), b"existing")?;
-    let name = manager::publish(&path, &tmp.0, "file.bin")?;
+    let name = manager::publish(&path, &tmp.0, "file.bin", &|_, _, _| {
+        Ok(manager::Decision::KeepBoth)
+    })?;
     assert_eq!(name, "file (1).bin");
     assert_eq!(fs::read(tmp.0.join(name))?, b"abcdefghijk");
     assert_eq!(fs::read(tmp.0.join("file.bin"))?, b"existing");
@@ -826,9 +1015,37 @@ fn https_lanes() -> Result<()> {
         ))?;
         let j = m.lock().unwrap().jobs[0].clone();
         fs::create_dir_all(j.work())?;
+        m.lock().unwrap().jobs[0].status = Status::Running;
         let start = std::time::Instant::now();
-        let (file, _) = direct::download(&m, &j, lanes)?;
-        let elapsed = start.elapsed().as_secs_f64();
+        // Compare both estimators on the same responses and disk writes.
+        let (download, elapsed) = thread::scope(|scope| {
+            let task = scope.spawn(|| {
+                (
+                    direct::download(&m, &j, lanes),
+                    start.elapsed().as_secs_f64(),
+                )
+            });
+            let (mut last, mut before) = (start, 0);
+            while !task.is_finished() {
+                thread::sleep(std::time::Duration::from_millis(150));
+                let mut q = m.lock().unwrap();
+                let now = std::time::Instant::now();
+                q.sample_speed(now);
+                let elapsed = (now - last).as_secs_f64();
+                if elapsed >= 1. && !task.is_finished() {
+                    let job = &q.jobs[0];
+                    println!(
+                        "t={:.1}s interval={:.1} rolling={:.1} MiB/s",
+                        (now - start).as_secs_f64(),
+                        (job.bytes - before) as f64 / elapsed / 1048576.,
+                        job.speed as f64 / 1048576.
+                    );
+                    (last, before) = (now, job.bytes);
+                }
+            }
+            task.join().unwrap()
+        });
+        let (file, _) = download?;
         let q = m.lock().unwrap();
         println!(
             "limit={lanes} peak={} parts={} elapsed={elapsed:.3}s rate={:.1} MiB/s",
