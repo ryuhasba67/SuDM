@@ -1,5 +1,21 @@
 # Tiến độ Su Download Manager
 
+## 28/12/2026 · Chuẩn bị phát hành 0.2.11
+
+- Tiếp tục từ nhánh `draft/http-range-writes`. Đồng bộ ứng dụng, tiện ích, bản xem trước, tài liệu và workflow cho tag `v0.2.11`. Chưa đẩy lên GitHub hoặc thay bản đang sử dụng.
+- Đạt `cargo fmt --check`, `cargo test --release --locked --offline` (39 đạt, 10 bỏ qua mặc định), `cargo build --release --locked --offline` và hai bài chạy riêng `media_fixture`, `packaged_update`. Đặt `DENO_DIR` tới `target/denocache`, chạy thành công `bin/deno.exe check --cached-only` với JavaScript tiện ích, bản xem trước và kiểm thử, cùng `bin/deno.exe run --cached-only --allow-read tools/check-ui.js`.
+- `tools/package.ps1 -Offline -Draft` tạo `dist/draft/SuDM-Windows-x64.zip` với SHA-256 `d640b104692c364689c1e2756724c0ed14cc02fa35a18b4b188fbde09c365423`. EXE và manifest cùng phiên bản 0.2.11. Cả 5 trường hợp của `tools/test-update.ps1 -Draft` đều đạt. Chưa mở lại giao diện 0.2.11 do có phiên SuDM đang chạy, chưa chạy lại phép đo 6,9 GB sau khi đổi phiên bản hoặc kiểm tra GitHub Actions cho tag mới.
+
+## 28/12/2026 · Ghi HTTP Range trực tiếp và đo tốc độ theo số luồng
+
+- Nhánh cục bộ `draft/http-range-writes` giữ phiên bản 0.2.10. Chưa đẩy, phát hành hoặc thay bản trong Downloads. Mỗi luồng HTTP ghi vào vùng riêng của `payload.part` bằng con trỏ tệp độc lập. Thử cấp phát thưa trên Windows. Sau khi đủ dữ liệu, SuDM đồng bộ và đổi tên trên cùng ổ. Khác ổ vẫn cần sao chép. Luồng media giữ nguyên.
+- Lưu độ dài đã ghi của từng phần vào `ranges.json` sau khi đồng bộ dữ liệu, định kỳ 4 giây hoặc sau ít nhất 1 giây khi có thêm 96 MiB, và khi dừng hoặc hoàn tất. Kiểm tra phạm vi, kích thước, ETag mạnh hoặc Last-Modified, thời điểm tạo và mã định danh tệp khi có. Có thể chuyển các tệp đánh số theo `parts.json` cũ khi cùng tài nguyên. Đã thử phần cuối về trước, lỗi giữa lượt, thiếu byte, dư byte, ngắt sau lần lưu, đổi số luồng và trùng tên.
+- Từ 256 MiB còn lại, bắt đầu với tối đa 8 luồng, bỏ qua giây đầu và đo theo cửa sổ 3 giây. Thử tăng thêm tối đa 4 luồng mỗi lần. Nếu tốc độ tăng dưới 8%, quay về mức trước, để các yêu cầu đang chạy hoàn tất. Gom tối đa 1 MiB mỗi lần ghi phần lớn, cập nhật giao diện theo nhịp khoảng 120 ms.
+- `cargo test --release --locked --offline large_ranges -- --ignored --nocapture` mô phỏng 6.900.000.000 byte ở 96 MiB/s, ghi thật và kiểm tra lại từng byte. Giới hạn 16 luồng. Cách ghi cũ mất tổng 106,403 giây, trong đó ghép và đồng bộ cuối 33,725 giây. Cách mới đạt đỉnh 12 luồng, tổng 69,242 giây và cuối 0,189 giây. Đo trước khi bổ sung kiểm tra mã định danh tệp. Không tính đổi tên, sao chép khác ổ hoặc bước đọc lại kiểm thử.
+- Lần thử ban đầu ghi 512 MiB hết tốc độ cho thấy bộ nhớ đệm dồn nhiều thời gian chờ xuống cuối. Sau khi thêm đồng bộ định kỳ và kiểm tra định danh, `disk_layouts` với 512 MiB + 113 byte ở 32 MiB/s cho thời gian tổng và cuối lượt lần lượt 19,190 và 2,932 giây xuống 16,117 và 0,117 giây ở giới hạn 8. Với giới hạn 16, từ 19,863 và 2,707 giây xuống 16,298 và 0,298 giây.
+- Hai lượt `https_lanes` trên ZIP 258.833.266 byte từ GitHub v0.2.9 cho 26,4 và 32,2 MiB/s ở 8 luồng, 25,2 và 31,3 MiB/s ở 16 luồng, tất cả đúng SHA-256. Tệp dưới 256 MiB nên dùng đúng số luồng cố định. `https_download` đạt với một phản hồi thường, tải Range và tải lại một phần đã làm hỏng sau khi hạ mốc lưu. Chưa thử máy chủ và tệp 6,9 GB thực tế của người dùng. Chưa đo ổ đích khác ổ tạm.
+- Đạt `cargo fmt --check`, `cargo test --release --locked --offline` (39 đạt, 10 bỏ qua mặc định), `cargo build --release --locked --offline`, `bin/deno.exe check --cached-only` và `bin/deno.exe run --cached-only --allow-read tools/check-ui.js`. Đã chạy riêng 4 bài tải và đo kể trên cùng `packaged_update`. `tools/package.ps1 -Draft -Offline` tạo `dist/draft/SuDM-Windows-x64.zip`, SHA-256 `432441ddea34eeb72895f00786ad7a69bcdaf30d47eb44d3589517bb612fbebb`. `tools/test-update.ps1 -Draft` đạt cả 5 trường hợp. Đã mở EXE đóng gói với hồ sơ mẫu riêng, cửa sổ phản hồi bình thường.
+
 ## 28/12/2026 · Phát hành từ tag v0.2.10
 
 - GitHub nhận main và tag v0.2.10 cùng trỏ tới e30e3af. Lượt 52318389935 qua cargo fmt và cargo test trên Windows, lỗi tại tools/media.ps1. API công khai chỉ báo mã thoát 1, yêu cầu tải log trả HTTP 403. Chưa xác định được tệp hoặc yêu cầu mạng cụ thể.

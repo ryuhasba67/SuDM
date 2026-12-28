@@ -33,6 +33,12 @@ fn identify(file: &fs::File) -> Result<Stamp> {
     })
 }
 
+// A download keeps changing its last-write time while its file ID stays stable.
+pub(crate) fn file_identity(file: &fs::File) -> Result<(u32, u64)> {
+    let stamp = identify(file)?;
+    Ok((stamp.volume, stamp.index))
+}
+
 pub(super) fn stamp(path: &Path) -> Result<Stamp> {
     let file = fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)

@@ -41,6 +41,7 @@ fn measure(mixed: bool, new: bool) {
     };
     assert!(count <= transfer::MAX_PARTS);
     let writes = AtomicUsize::new(0);
+    let bytes = AtomicUsize::new(0);
     let next_lane = AtomicUsize::new(0);
     thread_local! { static LANE: std::cell::OnceCell<usize> = const {std::cell::OnceCell::new()}; }
     let start = Instant::now();
@@ -61,8 +62,9 @@ fn measure(mixed: bool, new: bool) {
                 64 * MIB
             },
         };
-        let report = |_| {
+        let report = |n| {
             writes.fetch_add(1, Ordering::Relaxed);
+            bytes.fetch_add(n as usize, Ordering::Relaxed);
         };
         if new {
             transfer::copy(
@@ -92,7 +94,11 @@ fn measure(mixed: bool, new: bool) {
         Ok(())
     };
     if new {
-        transfer::run(2, (0..count).collect(), fetch).unwrap();
+        let mut tuner = transfer::Tuner::new(2, SIZE as u64);
+        transfer::run(tuner.lanes, (0..count).collect(), fetch, |_| {
+            Ok(tuner.measure(start.elapsed(), bytes.load(Ordering::Relaxed) as u64))
+        })
+        .unwrap();
     } else {
         thread::scope(|s| {
             for i in 0..count {
@@ -100,6 +106,7 @@ fn measure(mixed: bool, new: bool) {
             }
         });
     }
+    assert_eq!(bytes.load(Ordering::Relaxed), SIZE);
     println!(
         "mixed={mixed} new={new} time={}ms writes={}",
         start.elapsed().as_millis(),

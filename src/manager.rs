@@ -14,6 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 mod files;
+pub(crate) use files::file_identity;
 
 pub type Shared = Arc<Mutex<Manager>>;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -1,6 +1,10 @@
+#[cfg(test)]
+mod bench;
+mod ranges;
 mod transfer;
 use crate::manager::{Job, Shared, clean_name, filename, parse_url, update};
 use anyhow::{Context, Result, ensure};
+use ranges::Ranges;
 use reqwest::{
     StatusCode,
     blocking::{Client, Response},
@@ -8,11 +12,11 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    fs::File,
+    io::Read,
     path::PathBuf,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use transfer::{MAX_PARTS, part_count};
 
@@ -199,7 +203,7 @@ fn check_response(r: &Response) -> Result<()> {
     ensure!(!media_type(r.headers()), MediaPage);
     Ok(())
 }
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Plan {
     size: u64,
     tag: String,
@@ -241,15 +245,12 @@ fn copy_body(
     out.sync_data()?;
     Ok(())
 }
-fn piece(c: &Client, p: &Plan, i: usize, m: &Shared, j: &Job) -> Result<()> {
+fn piece(c: &Client, ranges: &Ranges, i: usize, j: &Job) -> Result<()> {
+    let p = &ranges.plan;
     let (start, end) = p.bounds(i);
-    let path = j.work().join(i.to_string());
     for retry in 0..=3 {
         j.check()?;
-        let offset = start + path.metadata().map(|x| x.len()).unwrap_or_default();
-        if offset == end {
-            return Ok(());
-        }
+        let offset = start + ranges.len(i);
         ensure!(offset < end, "Phần tải vượt kích thước");
         let mut req = c
             .get(&j.url)
@@ -267,18 +268,23 @@ fn piece(c: &Client, p: &Plan, i: usize, m: &Shared, j: &Job) -> Result<()> {
             check_response(&r)?;
             ensure!(
                 r.status() == StatusCode::PARTIAL_CONTENT
-                    && valid_range(r.headers(), offset, end, p.size),
+                    && valid_range(r.headers(), offset, end, p.size)
+                    && r.content_length().is_none_or(|len| len == end - offset),
                 "Máy chủ đã thay đổi tệp hoặc phạm vi tải"
             );
             ensure!(
                 p.tag.is_empty() || validator(r.headers()) == p.tag,
                 "Tệp đã thay đổi"
             );
-            let out = OpenOptions::new().create(true).append(true).open(&path)?;
-            copy_body(r, out, Some(end - offset), m, j, i)?;
-            Ok(())
+            transfer::copy(
+                r,
+                ranges.writer(i)?,
+                Some(end - offset),
+                || j.check(),
+                |n| ranges.advance(i, n),
+            )
         })();
-        if result.is_ok() || retry == 3 {
+        if result.is_ok() || retry == 3 || (p.tag.is_empty() && ranges.len(i) > 0) {
             return result;
         }
         j.check()?;
@@ -286,27 +292,79 @@ fn piece(c: &Client, p: &Plan, i: usize, m: &Shared, j: &Job) -> Result<()> {
     }
     unreachable!()
 }
-fn combine(j: &Job, p: &Plan) -> Result<PathBuf> {
-    let path = j.work().join("0");
-    let mut out = OpenOptions::new().append(true).open(&path)?;
-    let mut buf = vec![0; p.size.min(1024 * 1024) as usize];
-    for i in 1..p.count {
-        let mut file = File::open(j.work().join(i.to_string()))?;
-        loop {
-            j.check()?;
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n])?;
+
+fn download_ranges(
+    m: &Shared,
+    j: &Job,
+    lanes: usize,
+    name: &str,
+    ranges: Ranges,
+    fetch: impl Fn(&Ranges, usize) -> Result<()> + Sync,
+) -> Result<PathBuf> {
+    let plan = &ranges.plan;
+    let mut pending = Vec::new();
+    let mut parts = Vec::with_capacity(plan.count);
+    let mut initial = 0;
+    for i in 0..plan.count {
+        let (start, end) = plan.bounds(i);
+        let bytes = ranges.len(i);
+        if bytes < end - start {
+            pending.push(i);
         }
+        initial += bytes;
+        parts.push(crate::manager::Part {
+            start,
+            size: end - start,
+            bytes,
+        });
     }
-    out.sync_all()?;
-    ensure!(
-        out.metadata()?.len() == p.size,
-        "Kích thước sau ghép không đúng"
+    let limit = lanes.clamp(1, 16).min(pending.len());
+    let mut tuner = transfer::Tuner::new(limit, plan.size - initial);
+    update(m, j, |x| {
+        x.set_name(name.to_owned());
+        x.lanes = tuner.lanes;
+        x.parts = parts;
+        x.total = plan.size;
+        x.bytes = initial;
+        x.speed = 0;
+    });
+    let report = |lengths: &[u64], active: usize| {
+        let bytes = lengths.iter().sum();
+        update(m, j, |x| {
+            if active > 0 {
+                x.lanes = active;
+            }
+            x.bytes = bytes;
+            for (part, &length) in x.parts.iter_mut().zip(lengths) {
+                part.bytes = length;
+            }
+        });
+        bytes
+    };
+    let start = Instant::now();
+    let mut peak = tuner.lanes;
+    let mut saved = ranges::SavePoint::new(initial);
+    let result = transfer::run(
+        tuner.lanes,
+        pending,
+        |i| fetch(&ranges, i),
+        |active| {
+            j.check()?;
+            peak = peak.max(active);
+            let lengths = ranges.snapshot();
+            let bytes = report(&lengths, active);
+            let target = tuner.measure(start.elapsed(), bytes - initial);
+            saved.flush_if_due(&ranges, &lengths, bytes)?;
+            Ok(target)
+        },
     );
-    Ok(path)
+    let final_counts = ranges.snapshot();
+    report(&final_counts, peak);
+    if let Err(error) = result {
+        ranges.checkpoint(&final_counts)?;
+        return Err(error).context("Không thể tải một phần tệp");
+    }
+    ranges.finish()
 }
 pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> {
     let mut builder = Client::builder();
@@ -358,75 +416,16 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
     let size = size.unwrap();
     let tag = validator(probe.headers());
     drop(probe);
-    let manifest = j.work().join("parts.json");
-    let old = fs::read(&manifest)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Plan>(&b).ok());
-    let mut plan = Plan {
-        size,
-        tag,
-        count: part_count(size, lanes),
-    };
-    let reuse = old.as_ref().is_some_and(|p| {
-        !plan.tag.is_empty()
-            && p.tag == plan.tag
-            && p.size == size
-            && (1..=MAX_PARTS).contains(&p.count)
-            && p.count as u64 <= size
-    });
-    if reuse {
-        plan.count = old.unwrap().count
-    } else {
-        // Clear both layouts before writing the new manifest. A fresh download
-        // only needs to check the paths it will actually open.
-        let previous = old.as_ref().map_or(0, |p| p.count.min(MAX_PARTS));
-        for i in 0..plan.count.max(previous) {
-            let path = j.work().join(i.to_string());
-            if path.try_exists()? {
-                fs::remove_file(path)?
-            }
-        }
-        fs::write(&manifest, serde_json::to_vec(&plan)?)?;
-    }
-    let mut bytes = 0;
-    let mut parts = Vec::with_capacity(plan.count);
-    let mut pending = Vec::new();
-    for i in 0..plan.count {
-        let (start, end) = plan.bounds(i);
-        let mut part = crate::manager::Part {
-            start,
-            size: end - start,
-            bytes: 0,
-        };
-        let path = j.work().join(i.to_string());
-        if reuse && path.try_exists()? {
-            let actual = path.metadata()?.len();
-            let len = actual.min(end - start);
-            if actual != len {
-                OpenOptions::new().write(true).open(path)?.set_len(len)?;
-            }
-            bytes += len;
-            part.bytes = len;
-        }
-        if part.bytes < part.size {
-            pending.push(i);
-        }
-        parts.push(part);
-    }
-    let workers = lanes.clamp(1, 16).min(pending.len());
-    update(m, j, |x| {
-        x.set_name(n.clone());
-        x.lanes = workers;
-        x.parts = parts;
-        x.total = size;
-        x.bytes = bytes;
-        x.speed = 0
-    });
-    transfer::run(workers, pending, |i| piece(&client, &plan, i, m, j))
-        .context("Không thể tải một phần tệp")?;
-    Ok((combine(j, &plan)?, n))
+    let ranges = Ranges::open(&j.work(), size, tag, lanes, || j.check())?;
+    let file = download_ranges(m, j, lanes, &n, ranges, |ranges, i| {
+        piece(&client, ranges, i, j)
+    })?;
+    Ok((file, n))
 }
-
+#[cfg(test)]
+pub fn test_resume(j: &Job, size: u64, tag: &str) -> Result<PathBuf> {
+    Ranges::open(&j.work(), size, tag.into(), 8, || j.check())?.finish()
+}
 #[cfg(test)]
 mod tests {
     #[test]
@@ -470,17 +469,4 @@ mod tests {
         assert!(!valid_range(&h, 19, 30, 80));
         assert!(!valid_range(&h, 20, 30, 81));
     }
-}
-#[cfg(test)]
-pub fn test_combine(j: &Job) -> Result<()> {
-    let p = Plan {
-        size: 11,
-        tag: String::new(),
-        count: 3,
-    };
-    for (i, data) in ["abc", "def", "ghijk"].iter().enumerate() {
-        fs::write(j.work().join(i.to_string()), data)?
-    }
-    combine(j, &p)?;
-    Ok(())
 }

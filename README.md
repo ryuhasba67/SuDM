@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.2.10
+# Su Download Manager (SuDM) · 0.2.11
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -31,11 +31,15 @@ Chọn **Cập nhật và mở lại** để tải, kiểm tra SHA-256, giải n
 
 SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
 
-Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.10` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.11` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
 
 ## Tiến độ và thông báo
 
 Sau khi thêm tệp, SuDM mở hộp thoại tiến độ. Bấm **Chi tiết luồng** để mở rộng hoặc thu gọn. Mỗi dòng cho biết tiến độ của một phần HTTP. Với tệp lớn hỗ trợ Range, luồng rảnh nhận phần kế tiếp trong hàng đợi. Số phần có thể lớn hơn số luồng. Rê chuột lên dòng để xem phạm vi byte nếu biết kích thước. Với video do yt-dlp xử lý, SuDM hiển thị số phân đoạn khi nguồn cung cấp dữ liệu. Bấm **Ẩn** để tiếp tục tải trong cửa sổ chính.
+
+Số luồng bạn chọn là mức tối đa. Khi còn ít nhất 256 MiB để tải qua HTTP Range, SuDM bắt đầu với tối đa 8 luồng. Nếu bạn chọn mức cao hơn, ứng dụng đo tổng tốc độ rồi thử tăng từng đợt tối đa 4 luồng. Khi tốc độ tăng dưới 8%, SuDM quay về mức trước đó sau khi các yêu cầu đang chạy hoàn tất. Tốc độ còn phụ thuộc vào máy chủ, đường truyền và ổ đĩa.
+
+SuDM ghi mỗi phần vào đúng vị trí trong cùng một tệp tạm ngay khi nhận dữ liệu. Khi đủ các phần, ứng dụng đồng bộ dữ liệu rồi đổi tên tệp. Để giảm thời gian chờ cuối lượt, hãy để trống thư mục tạm hoặc chọn thư mục tạm cùng ổ với nơi lưu. Nếu hai thư mục ở hai ổ khác nhau, SuDM cần sao chép tệp sang ổ đích.
 
 Sau khi tải xong, chọn **Mở tệp** hoặc **Mở thư mục** trong hộp thoại hoặc thông báo Windows. Giữ SuDM đang chạy để dùng nút trên thông báo. Một số loại tệp cần xác nhận trước khi mở. Có thể tắt riêng hộp thoại hoặc thông báo tại **Cài đặt → Tải xuống**. Windows cần cho phép SuDM hiển thị biểu ngữ thông báo. Khi gửi thông báo, SuDM đăng ký tên và biểu tượng trong `HKCU\Software\Classes\AppUserModelId\SuDM.SuDownloadManager`.
 
@@ -59,7 +63,7 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng và tiện ích 0.2.10** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.2.11** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
 
 SuDM chỉ cập nhật thư mục **extension** cạnh EXE đang chạy. Nếu có nhiều bản portable, mở **Tiện ích trình duyệt** trong app để xem và sao chép đúng đường dẫn. Nút **Tải lại** của trình duyệt đọc lại thư mục đã nạp. Nếu sai thư mục, tắt tiện ích cũ, nạp đúng thư mục rồi ghép nối lại.
 
@@ -93,7 +97,7 @@ Các đường dẫn xuất báo cáo và tài liệu được tạo theo yêu c
 
 - Chỉ tải nội dung bạn có quyền sử dụng. SuDM không hỗ trợ vượt DRM, không sao chép cookie và không đăng nhập thay bạn. Nguồn cần phiên, Referer, xác minh người dùng, token mới hay quyền theo vùng có thể không tải được. Các trang và công cụ trích xuất có thể thay đổi bất kỳ lúc nào.
 - Các luồng HLS/DASH và trang web do yt-dlp xử lý. Tùy nguồn, số luồng thực và khả năng tiếp tục sẽ khác nhau. Tiến độ media có thể bắt đầu lại khi chuyển từ video sang âm thanh. Tùy chọn độ phân giải là mức tối đa cho các định dạng có sẵn, không chuyển mã.
-- HTTP chỉ chia phần nếu máy chủ hỗ trợ Range. Với tệp nhỏ hoặc máy chủ bỏ qua Range, SuDM tải một luồng. Tiếp tục tải theo phần cần ETag mạnh hoặc Last-Modified còn khớp. Nếu không đủ thông tin, SuDM tải lại từ đầu. Cần chỗ trống để ghép các phần, có thể gần gấp đôi kích thước tệp. Thư mục `.sudm-<id>` nằm trong thư mục tạm đã chọn hoặc nơi lưu dự kiến nếu để trống.
+- HTTP chỉ chia phần nếu máy chủ hỗ trợ Range. Với tệp nhỏ hoặc máy chủ bỏ qua Range, SuDM tải một luồng. Tiếp tục tải theo phần cần ETag mạnh hoặc Last-Modified còn khớp. Nếu không đủ thông tin, SuDM tải lại từ đầu. Thư mục `.sudm-<id>` nằm trong thư mục tạm đã chọn hoặc nơi lưu dự kiến nếu để trống. Dung lượng hiển thị của tệp tạm có thể bằng kích thước tệp đích ngay từ đầu. Xem tiến độ trong app để biết số byte thực đã tải. Lần đầu tiếp tục một lượt từ bản cũ có thể cần thêm chỗ trống để chuyển các phần đã lưu.
 - Extension dùng quyền đọc URL và siêu dữ liệu phản hồi HTTP/HTTPS để phát hiện media trong tab, cùng quyền downloads để nhận các lượt tải của trình duyệt. Danh sách tạm nằm trong bộ nhớ phiên trình duyệt. Khi thao tác tải hoặc khi trình duyệt bắt đầu tải và tính năng nhận lượt tải đang bật, tiện ích chuyển URL, tên tệp, dung lượng nếu biết, loại nội dung và chế độ tải cho app qua 127.0.0.1:47821. Nếu không kết nối được, kiểm tra app đang mở, cổng khả dụng và mã ghép nối còn đúng.
 - Cấu hình, lịch sử (kể cả URL có thể chứa token) và mã ghép nối nằm trong %LOCALAPPDATA%\SuDM\queue.json. Tránh chia sẻ tệp này. Bản portable chưa được ký số.
 
@@ -107,7 +111,7 @@ Cần Rust stable cho Windows x64 và công cụ linker phù hợp. Khi dùng GN
 .\tools\media.ps1
 cargo fmt --check
 cargo test --release --locked
-cargo test --release --locked -- --ignored --skip packaged_update
+cargo test --release --locked -- --ignored --skip packaged_update --skip direct::bench --skip https_lanes
 .\bin\deno.exe run --allow-read tools/check-ui.js
 .\tools\package.ps1
 ```
@@ -115,6 +119,8 @@ cargo test --release --locked -- --ignored --skip packaged_update
 Các bài thử đánh dấu ignored cần mạng HTTPS, quyền kết nối localhost và bin đầy đủ. Bài thử popup của extension sử dụng linkedom với dữ liệu mô phỏng. Có thể dùng .\tools\package.ps1 -Offline nếu Cargo đã có đủ thư viện. Bản đóng gói nằm trong dist\SuDM và dist\SuDM-Windows-x64.zip. Khi sửa extension, chọn tải lại tiện ích rồi tải lại trang đang thử.
 
 Để thử bản nháp riêng trong `dist\draft`, chạy `tools\package.ps1 -Draft`, sau đó `tools\test-update.ps1 -Draft` và `cargo test --release --locked packaged_update -- --ignored`. Các bài cài đặt dùng thư mục tạm riêng.
+
+Để đo thời gian ghi và hoàn thiện tệp 6,9 GB, chạy `cargo test --release --locked large_ranges -- --ignored --nocapture` với ít nhất 14 GB trống trên ổ chứa `target`. Bài này mô phỏng nguồn 96 MiB/s và ghi thật lên đĩa. Bài `https_lanes` tải hai lần cùng một ZIP công khai từ GitHub để đối chiếu tốc độ 8 và 16 luồng cùng SHA-256, dùng khoảng 494 MiB lưu lượng.
 
 ## Nguồn và giấy phép
 

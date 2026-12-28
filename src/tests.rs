@@ -798,15 +798,53 @@ fn combining_and_collision() -> Result<()> {
     let j = q.jobs[0].clone();
     drop(q);
     fs::create_dir_all(j.work())?;
-    direct::test_combine(&j)?;
+    for (i, data) in ["abcde", "def", "ghijk"].iter().enumerate() {
+        fs::write(j.work().join(i.to_string()), data)?;
+    }
+    fs::write(
+        j.work().join("parts.json"),
+        br#"{"size":11,"tag":"old","count":3}"#,
+    )?;
+    let path = direct::test_resume(&j, 11, "old")?;
     fs::write(tmp.0.join("file.bin"), b"existing")?;
-    let name = manager::publish(&j.work().join("0"), &tmp.0, "file.bin")?;
+    let name = manager::publish(&path, &tmp.0, "file.bin")?;
     assert_eq!(name, "file (1).bin");
     assert_eq!(fs::read(tmp.0.join(name))?, b"abcdefghijk");
     assert_eq!(fs::read(tmp.0.join("file.bin"))?, b"existing");
     Ok(())
 }
 
+#[test]
+#[ignore = "Compares 8 and 16 lanes on a public SuDM release, 2 x 247 MiB"]
+fn https_lanes() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    for lanes in [8, 16] {
+        let tmp = Sandbox::new();
+        let m = tmp.queue();
+        m.lock().unwrap().add(input(
+            "https://github.com/ryuhasba67/SuDM/releases/download/v0.2.9/SuDM-Windows-x64.zip",
+        ))?;
+        let j = m.lock().unwrap().jobs[0].clone();
+        fs::create_dir_all(j.work())?;
+        let start = std::time::Instant::now();
+        let (file, _) = direct::download(&m, &j, lanes)?;
+        let elapsed = start.elapsed().as_secs_f64();
+        let q = m.lock().unwrap();
+        println!(
+            "limit={lanes} peak={} parts={} elapsed={elapsed:.3}s rate={:.1} MiB/s",
+            q.jobs[0].lanes,
+            q.jobs[0].parts.len(),
+            q.jobs[0].bytes as f64 / 1048576. / elapsed
+        );
+        let mut hash = Sha256::new();
+        std::io::copy(&mut fs::File::open(file)?, &mut hash)?;
+        assert_eq!(
+            format!("{:x}", hash.finalize()),
+            "1e96c023647c0e76ea848663795017a11684f3b8a865c9530dfe0052f51659c3"
+        );
+    }
+    Ok(())
+}
 #[test]
 #[ignore = "Requires HTTPS access to static.crates.io and index.crates.io"]
 fn https_download() -> Result<()> {
@@ -840,16 +878,18 @@ fn https_download() -> Result<()> {
             use sha2::{Digest, Sha256};
             assert_eq!(format!("{:X}", Sha256::digest(fs::read(&path)?)), expected);
             drop(q);
-            // Simulate interrupted assembly and a partially written segment.
-            let part = j.work().join("2");
-            fs::OpenOptions::new()
-                .write(true)
-                .open(&part)?
-                .set_len(1024)?;
-            let prior = j.work().join("1").metadata()?.modified()?;
+            // A pre-sized file can still have holes. Only the saved prefixes count.
+            use std::io::{Seek, SeekFrom, Write};
+            let state = j.work().join("ranges.json");
+            let mut checkpoint: serde_json::Value = serde_json::from_slice(&fs::read(&state)?)?;
+            checkpoint["lengths"][2] = 1024.into();
+            fs::write(state, serde_json::to_vec(&checkpoint)?)?;
+            let mut file = fs::OpenOptions::new().write(true).open(&path)?;
+            file.seek(SeekFrom::Start(file.metadata()?.len() / 8 * 2 + 1024))?;
+            file.write_all(&[0; 2048])?;
+            drop(file);
             let (resumed, _) = direct::download(&m, &j, 4)?;
             assert_eq!(m.lock().unwrap().jobs[0].lanes, 1);
-            assert_eq!(j.work().join("1").metadata()?.modified()?, prior);
             assert_eq!(
                 format!("{:X}", Sha256::digest(fs::read(resumed)?)),
                 expected
