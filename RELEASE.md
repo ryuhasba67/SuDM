@@ -1,17 +1,14 @@
 ## Điểm mới
 
-- Chọn thư mục riêng cho từng tệp, chọn tất cả trong menu tải và cải thiện nhận diện video Facebook, Douyin.
-- Bấm **Lưu vào** trong hộp thoại tải để đổi thư mục. Bấm nút hoàn tác hoặc đổi danh mục để dùng lại nơi lưu theo danh mục.
-- Trên bảng tin Facebook, SuDM tìm liên kết của video đang trỏ. Nếu không xác định được video, hãy mở riêng video rồi thử lại.
-- SuDM nhận link ngắn Douyin. Nếu cần đăng nhập, hãy phát video trong trình duyệt rồi bấm biểu tượng SuDM trên video.
-- **Cài đặt → Tải xuống** mặc định ưu tiên bản không watermark khi tải từ trang TikTok và Douyin. SuDM giữ bản có dấu nếu nguồn chỉ có bản đó. Tệp trực tiếp được giữ nguyên.
-- Menu nổi có ô **Chọn tất cả**. SuDM nhận tối đa 128 yêu cầu chờ xác nhận.
-- Cập nhật màu nhấn, biểu tượng và cách chia phần khi tải tệp HTTP lớn.
+- SuDM nhận nhiều tệp trong một hộp thoại, báo lỗi từng mục và cho phép chọn xóa cả tệp khi gỡ lượt tải.
+- Chọn nơi lưu chung hoặc tự phân loại từng tệp. Các mục hợp lệ vẫn được thêm nếu một số nguồn bị thiếu hoặc trùng.
+- Cải thiện chọn nguồn Douyin. Giữ báo cáo và tài liệu tạo động trong trình duyệt.
+- Gỡ một mục hoàn tất mặc định giữ tệp. Chỉ chọn **Xóa cả tệp trên ổ đĩa** nếu muốn xóa vĩnh viễn. Xóa lịch sử hàng loạt luôn giữ tệp.
+- Khi có bản mới, SuDM mở hộp thoại cập nhật, hiển thị tiến độ tải, xác minh và giải nén. Bấm thông báo Windows khi SuDM còn chạy để trở lại hộp thoại. Chọn **Cập nhật và mở lại** để cài sau khi hết lượt tải và đóng các cửa sổ xác nhận.
+- Ứng dụng và tiện ích cảnh báo khi lệch phiên bản. Mở **Tiện ích trình duyệt** trong SuDM để kiểm tra đúng đường dẫn.
 
-## Cập nhật
+## Cập nhật từ bản cũ
 
-Từ 0.2.8, SuDM mặc định tải bản mới trong nền và cài khi bạn thoát hẳn ứng dụng. Nếu đang ở khay, chọn **Thoát SuDM**. Bạn cũng có thể chọn **Cài và mở lại SuDM** trong **Cài đặt → Cập nhật**.
+Từ 0.2.8 và 0.2.9, dùng **Cài đặt → Cập nhật** hoặc chờ tải xong và thoát hẳn SuDM. Bản cũ hơn cần giải nén gói mới. Hộp thoại mới áp dụng cho các lần cập nhật sau khi cài 0.2.10.
 
-Nếu dùng bản cũ hơn, thoát hẳn SuDM rồi giải nén **SuDM-Windows-x64.zip** vào thư mục có quyền ghi.
-
-Sau khi cập nhật, mở trang quản lý tiện ích của trình duyệt, bấm **Tải lại** trên thẻ SuDM và làm mới các tab đang mở. Nếu tiện ích đã trỏ đến thư mục **extension** cạnh SuDM.exe, bạn không cần cài lại.
+Sau khi cài, tải lại tiện ích đã giải nén và làm mới các tab. Nếu đang dùng nhiều bản portable, hãy nạp thư mục **extension** cạnh SuDM.exe đang chạy rồi ghép nối lại.

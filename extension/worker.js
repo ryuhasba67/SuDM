@@ -60,7 +60,7 @@ async function send(request, token, tabId) {
   try {
     token = token || (await chrome.storage.local.get("token")).token;
     if (!token) return { ok: false, message: "Mở tiện ích để ghép nối SuDM" };
-    const headers = { "X-SuDM-Token": token };
+    const headers = { "X-SuDM-Token": token, "X-SuDM-Version": chrome.runtime.getManifest().version };
     const opts = {
       headers,
       redirect: "error",

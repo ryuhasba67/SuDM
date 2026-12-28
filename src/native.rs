@@ -326,26 +326,22 @@ impl ApplicationHandler for Host {
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if !self.app.exiting {
-            let restart = {
+            let (restart, focus) = {
                 let mut m = self.app.manager.lock().unwrap();
-                if m.updates.restart
-                    && (self.popup.is_some()
-                        || !m.prompts.is_empty()
-                        || m.active() > 0
-                        || m.jobs
-                            .iter()
-                            .any(|j| j.status == crate::manager::Status::Queued))
-                {
-                    m.updates.restart = false;
-                    m.updates.status = "Đóng hộp thoại và chờ tải xong để mở lại SuDM.".into();
-                }
-                if m.updates.restart {
+                let blocked = self.popup.is_some() || m.update_blocked();
+                let restart = m.updates.can_restart(blocked);
+                if restart {
                     m.closing = true;
                 }
-                m.updates.restart
+                (restart, std::mem::take(&mut m.updates.focus))
             };
             if restart {
                 self.exit();
+            } else if focus {
+                self.show();
+                if let Some(state) = &self.window {
+                    shell::foreground(&state.win);
+                }
             }
         }
         match shell::take_request() {

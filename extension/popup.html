@@ -1,6 +1,11 @@
 <!doctype html><html lang="vi"><head><meta charset="utf-8"><link rel="stylesheet" href="popup.css"></head>
 <body><header><img src="su48.png" width="34" height="34"><div><b>SuDM</b><small id="status">Đang kết nối…</small></div>
 <button id="refresh" title="Quét lại"></button><button id="config" title="Thiết lập ghép nối"></button></header>
+<section id="mismatch" hidden>
+<div id="versions"></div>
+<p>Nếu tải lại vẫn lệch phiên bản, mở Tiện ích trình duyệt trong SuDM và nạp đúng thư mục extension.</p>
+<button id="reload">Tải lại tiện ích</button>
+</section>
 <section id="settings" hidden>
 <label>Mã ghép nối từ SuDM → Tiện ích trình duyệt</label>
 <form><input type="password" id="code" placeholder="Dán mã ghép nối" autocomplete="off" required maxlength="32"><button class="gold">Kết nối</button></form>

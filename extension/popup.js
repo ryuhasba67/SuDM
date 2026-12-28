@@ -7,7 +7,11 @@ function note(r) {
 }
 async function connect(token) {
   const result = await send({ action: "check", token });
-  $("status").textContent = result.ok ? "Đã kết nối với máy tính" : result.message;
+  const version = chrome.runtime.getManifest().version;
+  const desktop = /^SuDM (\d+\.\d+\.\d+)$/.exec(result.message)?.[1];
+  $("status").textContent = result.ok ? "Đã kết nối · Tiện ích " + version : result.message;
+  $("mismatch").hidden = !result.ok || desktop === version;
+  $("versions").textContent = "SuDM " + (desktop || "bản cũ") + " · Tiện ích " + version;
   $("settings").hidden = result.ok;
   if (token) {
     note(result);
@@ -97,6 +101,7 @@ async function scan() {
 }
 $("refresh").innerHTML = icon("refresh-cw", 16);
 $("refresh").onclick = () => location.reload();
+$("reload").onclick = () => chrome.runtime.reload();
 $("config").innerHTML = icon("gear", 16);
 $("config").onclick = () => {
   $("settings").hidden = !$("settings").hidden;

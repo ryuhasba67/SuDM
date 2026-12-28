@@ -7,6 +7,8 @@ if ([IO.Path]::GetFileName($stage) -notmatch '^\.sudm-update-[0-9a-f-]{36}$' -or
 $lock = $null
 $changed = [Collections.Generic.List[string]]::new()
 $ok = $false
+$interactive = $env:SUDM_INTERACTIVE -eq '1'
+$held = [Collections.Generic.List[IO.FileStream]]::new()
 $backup = Join-Path $stage 'backup'
 $unpack = Join-Path $stage 'incoming'
 $zip = Join-Path $stage 'SuDM-Windows-x64.zip'
@@ -16,9 +18,6 @@ $files = @('README.md','bin/gh.exe','bin/gh-LICENSE.txt','bin/deno.exe','bin/Den
     'extension/overlay.js','extension/popup.css','extension/popup.html','extension/popup.js',
     'extension/su128.png','extension/su16.png','extension/su32.png','extension/su48.png','extension/worker.js','SuDM.exe')
 try {
-    $parent = Get-Process -Id ([int]$env:SUDM_PID) -ErrorAction SilentlyContinue
-    if ($parent -and !$parent.WaitForExit(60000)) { throw 'SuDM is still running' }
-    $lock = [IO.File]::Open($env:SUDM_LOCK, 'OpenOrCreate', 'ReadWrite', 'None')
     foreach ($item in @($stage,$zip,(Join-Path $root 'bin'),(Join-Path $root 'extension'))) {
         if ((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link' }
     }
@@ -46,13 +45,36 @@ try {
                 [void][IO.Directory]::CreateDirectory((Join-Path $dir 'bin'))
                 [void][IO.Directory]::CreateDirectory((Join-Path $dir 'extension'))
             }
+            $done = 0L
             foreach ($entry in $archive.Entries) {
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $unpack $entry.FullName.Substring(5)),$false)
+                $path = Join-Path $unpack $entry.FullName.Substring(5)
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$path,$false)
+                if ($interactive) {
+                    $held.Add([IO.File]::OpenRead($path))
+                    $done += $entry.Length
+                    [Console]::WriteLine(('EXTRACT {0} {1}' -f $done,$total))
+                }
             }
         } finally { $archive.Dispose() }
     } finally { $stream.Dispose() }
     $exe = Join-Path $unpack 'SuDM.exe'
     if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion -ne $env:SUDM_VERSION) { throw 'Version mismatch' }
+    $manifest = Get-Content -LiteralPath (Join-Path $unpack 'extension/manifest.json') -Encoding UTF8 -Raw | ConvertFrom-Json
+    if ($manifest.version -ne $env:SUDM_VERSION) { throw 'Extension version mismatch' }
+    if ($interactive) {
+        # Keep the verified payload read-only until the app explicitly commits on exit.
+        [Console]::WriteLine('READY')
+        $decision = [Console]::ReadLine()
+        if ($decision -notin 'restart','install') { throw 'Cancelled' }
+        $env:SUDM_RESTART = if ($decision -eq 'restart') { '1' } else { '0' }
+    }
+    $parent = Get-Process -Id ([int]$env:SUDM_PID) -ErrorAction SilentlyContinue
+    if ($parent -and !$parent.WaitForExit(60000)) { throw 'SuDM is still running' }
+    $lock = [IO.File]::Open($env:SUDM_LOCK, 'OpenOrCreate', 'ReadWrite', 'None')
+    foreach ($item in @($stage,$unpack,$backup,(Join-Path $root 'bin'),(Join-Path $root 'extension'))) {
+        if ((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link' }
+    }
+    foreach ($handle in $held) { $handle.Dispose() }
     foreach ($file in $files) {
         $dst = Join-Path $root $file
         $src = Join-Path $unpack $file
@@ -72,9 +94,10 @@ try {
         if ([IO.File]::Exists($old)) { [IO.File]::Replace($old,$dst,(Join-Path $unpack $file)) }
         else { [IO.File]::Move($dst,(Join-Path $unpack $file)) }
     }
-    if ($lock) { [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $env:SUDM_LOCK) 'update-error.txt'),$failure) }
-    Write-Warning $failure
+    if ($lock -or !$interactive) { [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $env:SUDM_LOCK) 'update-error.txt'),$failure) }
+    if (!$interactive) { Write-Warning $failure }
 } finally {
+    foreach ($handle in $held) { $handle.Dispose() }
     if ($lock) { $lock.Dispose() }
 }
 if ($ok -and [IO.Path]::GetDirectoryName($stage) -eq $root -and [IO.Path]::GetFileName($stage) -match '^\.sudm-update-[0-9a-f-]{36}$') {

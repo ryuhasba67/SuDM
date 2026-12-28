@@ -231,20 +231,14 @@ impl Desktop {
                     heading(ui, "refresh-cw", concat!("Su Download Manager  ·  ",env!("CARGO_PKG_VERSION")), c);
                     card(ui, c, |ui| {
                         let mut m = self.manager.lock().unwrap();
-                        let busy_jobs = m.active()!=0 || !m.prompts.is_empty() || m.jobs.iter().any(|j| j.status == Queued);
                         let u=&mut m.updates;
                         ui.label(if u.status.is_empty() {"Chưa kiểm tra bản mới."} else {u.status.as_str()});
                         ui.add_space(4.);
-                        if u.ready.is_some() {
-                            if ui.add_enabled(!busy_jobs,Button::new("Cài và mở lại SuDM")).clicked() {
-                                u.restart=true;
-                            }
-                            if busy_jobs {hint(ui,"Hãy chờ các lượt tải và yêu cầu từ trình duyệt hoàn tất.",c);}
-                        } else {
-                            ui.horizontal(|ui| {
-                                if ui.add_enabled(!u.busy,Button::new("Kiểm tra ngay")).clicked() {u.request=Some(false);}
-                                if u.available && ui.add_enabled(!u.busy,Button::new("Tải và cài khi thoát")).clicked() {u.request=Some(true);}
-                            });
+                        if u.available {
+                            if ui.button("Cập nhật SuDM").clicked() { u.show_dialog=true; }
+                        } else if ui.add_enabled(!u.busy,Button::new("Kiểm tra ngay")).clicked() {
+                            u.request=Some(false);
+                            u.show_dialog=true;
                         }
                     });
                     let news=self.manager.lock().unwrap().updates.changes.clone();

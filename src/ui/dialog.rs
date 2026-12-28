@@ -86,6 +86,110 @@ fn editor(ui: &mut Ui, cat: &mut Category, path: &mut String, c: Palette) {
     });
 }
 impl Desktop {
+    fn update_dialog(&self, ui: &mut Ui, c: Palette) -> bool {
+        let mut m = self.manager.lock().unwrap();
+        let blocked = m.update_blocked();
+        let u = &mut m.updates;
+        let Some((version, notes)) = &u.changes else {
+            return true;
+        };
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{}  →  {version}", crate::update::VERSION))
+                    .font(bold(23.))
+                    .color(c.gold),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                hint(ui, &format!("GitHub  ·  {}", bytes(u.size)), c);
+            });
+        });
+        ui.add_space(4.);
+        card(ui, c, |ui| {
+            ui.label(RichText::new("Có gì mới?").font(bold(14.)));
+            ScrollArea::vertical()
+                .id_salt("release")
+                .max_height(128.)
+                .show(ui, |ui| {
+                    for line in notes
+                        .lines()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+                    {
+                        ui.add(Label::new(line.trim_start_matches("- ").replace("**", "")).wrap());
+                    }
+                });
+        });
+        ui.add_space(6.);
+        if let Some(f) = u.progress {
+            let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.), Sense::hover());
+            bar(ui, a, f, c);
+            ui.horizontal(|ui| {
+                ui.label(&u.status);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{}%", (f * 100.).round() as u32))
+                            .font(bold(15.))
+                            .color(c.gold),
+                    );
+                });
+            });
+        } else if u.failed {
+            ui.colored_label(c.red, &u.status);
+        } else if u.busy || u.request.is_some() {
+            ui.label("Đang kiểm tra GitHub…");
+        }
+        hint(
+            ui,
+            if blocked || (u.ready() && u.restart) {
+                "SuDM sẽ mở lại sau khi hoàn tất tải và đóng các hộp thoại trình duyệt."
+            } else {
+                "SuDM chỉ mở lại sau khi kiểm tra gói và cài xong. Sau đó hãy tải lại tiện ích."
+            },
+            c,
+        );
+        ui.add_space(9.);
+        let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+        let later = if u.busy || u.ready() {
+            "Để khi thoát"
+        } else {
+            "Để sau"
+        };
+        let close = chip(ui, rect(a.left(), a.top(), 119., 36.), "", later, false, c).clicked();
+        if u.restart {
+            text(
+                ui.painter(),
+                pos2(a.left() + 145., a.center().y),
+                if u.ready() {
+                    "Đang chờ để mở lại SuDM…"
+                } else {
+                    "Sẽ mở lại khi cập nhật xong"
+                },
+                bold(14.),
+                c.gold,
+            );
+        } else if !u.busy || u.progress.is_some() {
+            let label = if u.failed {
+                "Thử lại"
+            } else if u.ready() {
+                "Cài và mở lại"
+            } else {
+                "Cập nhật và mở lại"
+            };
+            if chip(
+                ui,
+                rect(a.right() - 195., a.top(), 195., 36.),
+                "refresh-cw",
+                label,
+                true,
+                c,
+            )
+            .clicked()
+            {
+                u.install();
+            }
+        }
+        close
+    }
     pub(super) fn connection(&mut self, ui: &mut Ui, c: Palette) {
         hint(
             ui,
@@ -98,13 +202,35 @@ impl Desktop {
         );
         ui.add_space(7.);
         ui.label("1. Bật chế độ nhà phát triển trong trang quản lý tiện ích, chọn Tải tiện ích đã giải nén rồi chọn thư mục extension.");
-        if ui.button("Mở thư mục extension").clicked() {
-            let path = std::env::current_exe().unwrap().with_file_name("extension");
-            self.result(notice::folder(if path.is_dir() {
-                &path
+        if let Ok(exe) = std::env::current_exe() {
+            let path = exe.with_file_name("extension");
+            let version = crate::update::VERSION;
+            let ext = self.manager.lock().unwrap().extension_version.clone();
+            if let Some(ext) = ext
+                && ext != version
+            {
+                let ext = if ext.is_empty() { "bản cũ" } else { &ext };
+                ui.colored_label(c.red, format!("SuDM {version} · Tiện ích {ext}. Nếu tải lại vẫn lệch phiên bản, hãy nạp đúng thư mục bên dưới và ghép nối lại."));
             } else {
-                std::path::Path::new("extension")
-            }));
+                hint(
+                    ui,
+                    &format!("SuDM {version} chỉ cập nhật tiện ích trong thư mục này."),
+                    c,
+                );
+            }
+            ui.add(
+                Label::new(path.display().to_string())
+                    .wrap()
+                    .selectable(true),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Mở thư mục extension").clicked() {
+                    self.result(notice::folder(&path));
+                }
+                if ui.button("Sao chép đường dẫn").clicked() {
+                    ui.ctx().copy_text(path.display().to_string());
+                }
+            });
         }
         ui.add_space(8.);
         ui.label("2. Ghim SuDM trên trình duyệt rồi dán mã ghép nối này vào tiện ích.");
@@ -147,6 +273,7 @@ impl Desktop {
                 },
             ),
             Dialog::Connect => ("puzzle", "Tiện ích trình duyệt"),
+            Dialog::Update => ("refresh-cw", "Cập nhật SuDM"),
             Dialog::Category(i) => (
                 "tag",
                 if self.draft.as_ref().is_some_and(|d| *i < d.categories.len()) {
@@ -155,7 +282,7 @@ impl Desktop {
                     "Thêm danh mục"
                 },
             ),
-            Dialog::Remove(_) => ("trash", "Gỡ khỏi danh sách"),
+            Dialog::Remove(..) => ("trash", "Gỡ khỏi danh sách"),
             Dialog::DeleteCategory(_) => ("trash", "Xóa danh mục"),
             Dialog::Reset => ("rotate-ccw", "Khôi phục danh mục"),
         };
@@ -229,6 +356,7 @@ impl Desktop {
                                 close |= ui.button("Đóng").clicked();
                             }
                             Dialog::Connect => self.connection(ui, c),
+                            Dialog::Update => close |= self.update_dialog(ui, c),
                             Dialog::Detail(ref id) => {
                                 if let Some(j) = jobs.iter().find(|j| &j.id == id) {
                                     close |= self.detail(ui, j, c)
@@ -260,17 +388,39 @@ impl Desktop {
                                     }
                                 }
                             }
-                            Dialog::Remove(ref id) => {
-                                ui.label(if id.is_empty() {
-                                    "Gỡ tất cả lượt tải đã hoàn tất? Các tệp trên ổ đĩa vẫn được giữ."
-                                } else {
-                                    "Gỡ mục này và các phần tải dở? Tệp đã hoàn tất vẫn được giữ."
-                                });
-                                let (cancel, yes) = bottom(ui, "Gỡ mục", "trash", c);
-                                if yes {
-                                    self.act(if id.is_empty() { "clear" } else { "remove" }, id)
+                            Dialog::Remove(ref id, mut delete_file) => {
+                                if id.is_empty() {
+                                    ui.label("Gỡ tất cả lượt tải đã hoàn tất? Các tệp trên ổ đĩa vẫn được giữ.");
+                                } else if let Some(j) = jobs.iter().find(|j| &j.id == id) {
+                                    ui.add(Label::new(RichText::new(&j.name).font(bold(16.))).wrap());
+                                    hint(ui, &j.folder.display().to_string(), c);
+                                    if j.status == Done {
+                                        ui.add_space(6.);
+                                        if ui.checkbox(&mut delete_file, "Xóa cả tệp trên ổ đĩa").changed() {
+                                            self.modal = Some(Dialog::Remove(id.clone(), delete_file));
+                                            self.message.clear();
+                                        }
+                                        if delete_file {
+                                            ui.colored_label(c.red, "Tệp sẽ bị xóa vĩnh viễn, không qua Thùng rác.");
+                                            if !j.has_file_stamp() {
+                                                hint(ui, "Lịch sử cũ chỉ cho phép đối chiếu tên, thư mục và dung lượng. Hãy kiểm tra tệp trước khi xóa.", c);
+                                            }
+                                        } else {
+                                            hint(ui, "Chỉ gỡ khỏi danh sách. Tệp trên ổ đĩa vẫn được giữ.", c);
+                                        }
+                                    } else {
+                                        ui.label("Gỡ mục này và các phần tải dở?");
+                                    }
                                 }
-                                close |= cancel || yes;
+                                let (cancel, yes) = bottom(ui, if delete_file {"Gỡ và xóa tệp"} else {"Gỡ mục"}, "trash", c);
+                                if yes {
+                                    let result = {
+                                        let mut m = self.manager.lock().unwrap();
+                                        if id.is_empty() { m.action("clear", "") } else { m.remove(id, delete_file) }
+                                    };
+                                    close |= self.result(result);
+                                }
+                                close |= cancel;
                             }
                             Dialog::DeleteCategory(i) => {
                                 ui.label("Xóa quy tắc của danh mục này? Thư mục và các tệp đã tải vẫn được giữ nguyên.");
@@ -298,6 +448,9 @@ impl Desktop {
             self.dialog_height = response.response.rect.height().ceil();
         }
         if close || response.should_close() {
+            if matches!(dlg, Dialog::Update) {
+                self.manager.lock().unwrap().updates.restart = false;
+            }
             self.browser.clear();
             self.preview = Default::default();
             self.modal = next;

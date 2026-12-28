@@ -1,4 +1,4 @@
-param([switch]$Offline, [switch]$NoZip)
+param([switch]$Offline, [switch]$NoZip, [switch]$Draft)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\env.ps1"
 Push-Location $root
@@ -7,7 +7,8 @@ try {
     if ($Offline) { $flags += '--offline' }
     & cargo @flags
     if ($LASTEXITCODE) { throw 'Rust build failed' }
-    $dest = "$root\dist\SuDM"
+    $out = if ($Draft) { "$root\dist\draft" } else { "$root\dist" }
+    $dest = "$out\SuDM"
     New-Item -ItemType Directory -Force -Path $dest,"$dest\extension","$dest\bin" | Out-Null
     Copy-Item -LiteralPath "$root\target\release\sudm.exe" -Destination "$dest\SuDM.exe" -Force
     if (Test-Path -LiteralPath "$dest\WebView2Loader.dll") {
@@ -20,9 +21,9 @@ try {
     Copy-Item -Path "$root\bin\*.txt" -Destination "$dest\bin" -Force
     Copy-Item -LiteralPath "$root\README.md" -Destination $dest -Force
     if (!$NoZip) {
-        $zip = "$root\dist\SuDM-Windows-x64.zip"
+        $zip = "$out\SuDM-Windows-x64.zip"
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $temp = "$root\dist\SuDM-$([guid]::NewGuid()).zip"
+        $temp = "$out\SuDM-$([guid]::NewGuid()).zip"
         [IO.Compression.ZipFile]::CreateFromDirectory($dest,$temp,[IO.Compression.CompressionLevel]::Fastest,$true)
         Move-Item -LiteralPath $temp -Destination $zip -Force
     }

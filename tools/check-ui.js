@@ -39,7 +39,7 @@ for (
 ) Deno.statSync("extension/" + file);
 const { document: popup } = parseHTML(read("extension/popup.html"));
 const chrome = {
-  runtime: { sendMessage: async (m) => m.action === "list" ? [] : { ok: true, message: "ok" } },
+  runtime: { getManifest: () => manifest, sendMessage: async (m) => m.action === "list" ? [] : { ok: true, message: "SuDM 0.2.9" } },
   tabs: {
     query: async () => [{ id: 1, url: "https://example.org/" }],
     sendMessage: async () => [item("https://example.org/a.mp4", "Video")],
@@ -50,9 +50,13 @@ const scan = new Function(
   "chrome",
   "document",
   read("extension/icons.js") + "\n" + read("extension/detect.js") + "\n" + read("extension/popup.js") +
-    "\nreturn scan",
+    "\nreturn Object.assign(scan,{connect})",
 )(chrome, popup);
 await scan();
+expect(!popup.getElementById("mismatch").hidden, "Show version mismatch");
+chrome.runtime.sendMessage = async () => ({ok:true,message:"SuDM " + manifest.version});
+await scan.connect();
+expect(popup.getElementById("mismatch").hidden, "Hide mismatch after extension upgrade");
 expect(popup.getElementById("entries").textContent.includes("a.mp4"), "Popup list");
 expect(manifest.permissions.includes("downloads"), "Missing browser download permission");
 expect(popup.getElementById("intercept").checked, "Intercept by default");
@@ -67,6 +71,7 @@ const api = {
   contextMenus: { onClicked: noop },
   runtime: {
     id: "sudm",
+    getManifest: () => manifest,
     onMessage: {
       addListener(fn) {
         onWorkerMessage = fn;
@@ -97,6 +102,7 @@ const api = {
 };
 let status = 202, body;
 const bridge = async (url, opts) => {
+  expect(opts.headers["X-SuDM-Version"] === manifest.version, "Extension version sent with request");
   actions.push(url.split("/").pop());
   body = JSON.parse(opts.body);
   if (status === 0) throw Error("offline");

@@ -257,7 +257,8 @@ enum Dialog {
     BatchResult(usize, Vec<String>),
     Detail(String),
     Connect,
-    Remove(String),
+    Update,
+    Remove(String, bool),
     Category(usize),
     DeleteCategory(usize),
     Reset,
@@ -425,6 +426,17 @@ impl Desktop {
             if !self.standalone && self.modal.is_none() && self.draft.is_none() && !self.exiting {
                 self.modal = m.pending.take().map(Dialog::Detail);
             }
+            if !self.standalone
+                && !self.exiting
+                && self.modal.is_none()
+                && m.updates.show_dialog
+                && m.updates.available
+            {
+                self.modal = Some(Dialog::Update);
+            }
+            if matches!(self.modal, Some(Dialog::Update)) {
+                m.updates.show_dialog = false;
+            }
             (
                 m.settings.clone(),
                 m.jobs.clone(),
@@ -550,6 +562,13 @@ impl Desktop {
             C::WHITE,
         );
         text(&p, pos2(76., 31.), "SuDM", bold(24.), c.fg);
+        text(
+            &p,
+            pos2(151., 33.),
+            crate::update::VERSION,
+            font(12.),
+            c.gold,
+        );
         text(&p, pos2(76., 54.), "Su Download Manager", font(11.5), c.sub);
         if chip(
             ui,
@@ -569,7 +588,9 @@ impl Desktop {
             counts[status(j)] += 1;
             counts[kind(j)] += 1;
         }
-        let mut nav = child(ui, rect(10., 144., rail - 20., h - 244.), "nav");
+        let update = self.manager.lock().unwrap().updates.available;
+        let extra = if update { 40. } else { 0. };
+        let mut nav = child(ui, rect(10., 144., rail - 20., h - 244. - extra), "nav");
         ScrollArea::vertical()
             .id_salt("filters")
             .show(&mut nav, |ui| {
@@ -632,7 +653,24 @@ impl Desktop {
                     }
                 }
             });
-        p.hline(18.0..=rail - 18., h - 96., Stroke::new(1_f32, c.line));
+        p.hline(
+            18.0..=rail - 18.,
+            h - 96. - extra,
+            Stroke::new(1_f32, c.line),
+        );
+        if update
+            && chip(
+                ui,
+                rect(16., h - 128., rail - 32., 35.),
+                "refresh-cw",
+                "Cập nhật SuDM",
+                false,
+                c,
+            )
+            .clicked()
+        {
+            self.show(Dialog::Update)
+        }
         for (idx, icon, name) in [
             (0, "puzzle", "Tiện ích trình duyệt"),
             (1, "settings", "Cài đặt"),
@@ -646,10 +684,6 @@ impl Desktop {
             }
             mark(&p, a.left_center() + vec2(20., 0.), icon, 17., c.gold);
             text(&p, a.left_center() + vec2(42., 0.), name, font(13.5), c.fg);
-            let update = idx == 1 && self.manager.lock().unwrap().updates.available;
-            if update {
-                p.circle_filled(a.right_center() - vec2(15., 0.), 4., c.gold);
-            }
             if resp.clicked() {
                 if idx == 0 {
                     self.show(Dialog::Connect)
@@ -757,7 +791,7 @@ impl Desktop {
             "Xóa lịch sử hoàn tất",
             c,
         ) {
-            self.show(Dialog::Remove(String::new()))
+            self.show(Dialog::Remove(String::new(), false))
         }
         let table = rect(x, 130., end - x, h - 252.);
         box_bg(ui, table, c);
@@ -1106,7 +1140,7 @@ impl Desktop {
             "Gỡ khỏi danh sách",
             c,
         ) {
-            self.show(Dialog::Remove(j.id.clone()))
+            self.show(Dialog::Remove(j.id.clone(), false))
         }
     }
 }

@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+mod files;
 
 pub type Shared = Arc<Mutex<Manager>>;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -37,6 +38,8 @@ pub struct Job {
     pub id: String,
     pub url: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file_stamp: Option<files::Stamp>,
     #[serde(default)]
     pub suggested_name: Option<String>,
     #[serde(default)]
@@ -75,6 +78,12 @@ pub struct Job {
     sample: Option<(Instant, u64)>,
 }
 impl Job {
+    pub fn has_file_stamp(&self) -> bool {
+        self.file_stamp.is_some()
+    }
+    pub(crate) fn record_file(&mut self) {
+        self.file_stamp = files::stamp(&self.folder.join(&self.name)).ok();
+    }
     pub fn output_name(&self, detected: &str) -> String {
         let Some(name) = &self.custom_name else {
             return clean_name(detected);
@@ -172,6 +181,8 @@ impl Settings {
 pub struct Manager {
     #[serde(skip)]
     pub updates: crate::update::Updates,
+    #[serde(skip)]
+    pub extension_version: Option<String>,
     #[serde(default)]
     pub last_version: String,
     #[serde(skip)]
@@ -424,6 +435,7 @@ impl Manager {
                 .context("Không tìm thấy thư mục tải xuống")?;
             Self {
                 updates: Default::default(),
+                extension_version: None,
                 last_version: String::new(),
                 prompts: Default::default(),
                 foreground: false,
@@ -458,7 +470,7 @@ impl Manager {
         m.warning.clear();
         if existing && m.settings.check_updates && m.last_version != crate::update::VERSION {
             m.warning = format!(
-                "Đã cập nhật SuDM lên {}\n{}\nXem thêm trong Cài đặt → Cập nhật.",
+                "Đã cập nhật SuDM lên {}\n{}\nTải lại tiện ích và làm mới các tab đang mở.",
                 crate::update::VERSION,
                 crate::update::summary(crate::update::NOTES)
             );
@@ -481,6 +493,9 @@ impl Manager {
         fs::write(&temp, serde_json::to_vec(self)?)?;
         fs::rename(temp, &self.path)?;
         Ok(())
+    }
+    pub fn lock_path(&self) -> PathBuf {
+        self.path.with_file_name("app.lock")
     }
     pub fn add(&mut self, input: Input) -> Result<()> {
         self.add_as(input, None)
@@ -612,6 +627,7 @@ impl Manager {
             0,
             Job {
                 id: Uuid::new_v4().to_string(),
+                file_stamp: None,
                 url: url.to_string(),
                 name,
                 suggested_name: input.suggested(&url),
@@ -646,24 +662,17 @@ impl Manager {
             .filter(|j| matches!(j.status, Running | Pausing))
             .count()
     }
+    pub fn update_blocked(&self) -> bool {
+        !self.prompts.is_empty()
+            || self.active() > 0
+            || self.jobs.iter().any(|j| j.status == Queued)
+    }
     pub fn action(&mut self, action: &str, id: &str) -> Result<()> {
         if action == "rotate" {
             self.token = Uuid::new_v4().simple().to_string()
         }
         if action == "clear" {
             self.jobs.retain(|j| j.status != Done)
-        }
-        if action == "remove" {
-            let j = self
-                .jobs
-                .iter()
-                .find(|j| j.id == id)
-                .context("Không tìm thấy mục tải")?;
-            ensure!(!matches!(j.status, Running | Pausing), "Hãy tạm dừng trước");
-            if j.work().exists() {
-                fs::remove_dir_all(j.work())?
-            }
-            self.jobs.retain(|j| j.id != id);
         }
         for j in &mut self.jobs {
             if !id.is_empty() && j.id != id {
@@ -710,7 +719,7 @@ pub fn schedule(shared: Shared) {
             if m.closing {
                 break;
             }
-            crate::update::tick(&shared, &mut m);
+            crate::update::tick(&shared, &mut m, &notifications);
             let default_lanes = m.settings.lanes;
             let ipv4 = m.settings.ipv4;
             for j in &mut m.jobs {
@@ -754,6 +763,7 @@ pub fn schedule(shared: Shared) {
                                 job.bytes = len;
                                 job.total = len;
                                 job.status = Done;
+                                job.record_file();
                                 completed = Some(job.clone());
                             }
                             Err(_) if j.check().is_err() => job.status = Paused,
@@ -770,7 +780,9 @@ pub fn schedule(shared: Shared) {
                     drop(m);
                     if notify
                         && let Some(job) = completed
-                        && notifications.send(job).is_err()
+                        && notifications
+                            .send(crate::notice::Notice::Download(Box::new(job)))
+                            .is_err()
                     {
                         shared.lock().unwrap().warning = "Không gửi được thông báo Windows.".into();
                     }

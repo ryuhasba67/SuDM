@@ -31,8 +31,24 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
     {
         return (403, "Mã ghép nối không đúng".into());
     }
-    if req.method() == &Method::Get && req.url() == "/status" {
-        return (200, "Đã kết nối".into());
+    let status = req.method() == &Method::Get && req.url() == "/status";
+    if status || req.url() == "/prompt" {
+        let version = get("X-SuDM-Version");
+        let version = semver::Version::parse(version)
+            .ok()
+            .filter(|v| v.pre.is_empty() && v.build.is_empty())
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        let mut q = m.lock().unwrap();
+        if q.extension_version.as_ref() != Some(&version) {
+            if version != update::VERSION {
+                q.warning = "Tiện ích khác phiên bản hoặc quá cũ. Mở Tiện ích trình duyệt để kiểm tra thư mục.".into();
+            }
+            q.extension_version = Some(version);
+        }
+    }
+    if status {
+        return (200, format!("SuDM {}", update::VERSION));
     }
     let prompt = req.url() == "/prompt";
     let limit = if prompt { 128 * 20000 } else { 20000 };
@@ -119,7 +135,7 @@ fn start() -> Result<()> {
     let online = bridge(m.clone());
     manager::schedule(m.clone());
     native::run(m.clone(), online)?;
-    update::on_exit(&m, &dir.join("app.lock"))
+    update::on_exit(&m)
 }
 fn main() {
     if let Err(e) = start() {

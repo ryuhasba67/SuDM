@@ -62,6 +62,26 @@ pub fn restore_existing() -> bool {
     }
 }
 
+// A shell activation can arrive while Windows has hidden the HWND independently of winit.
+pub fn foreground(window: &Window) {
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::Win32(handle) = handle.as_raw()
+    {
+        let hwnd = handle.hwnd.get() as HWND;
+        unsafe {
+            ShowWindow(
+                hwnd,
+                if IsIconic(hwnd) != 0 {
+                    SW_RESTORE
+                } else {
+                    SW_SHOW
+                },
+            );
+            SetForegroundWindow(hwnd);
+        }
+    }
+}
+
 const CALLBACK: u32 = WM_APP + 615;
 static REQUEST: AtomicU8 = AtomicU8::new(0);
 pub enum Request {

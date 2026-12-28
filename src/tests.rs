@@ -98,9 +98,221 @@ fn persistence_and_control() -> Result<()> {
     let mut q = reloaded.lock().unwrap();
     assert_eq!(q.jobs[0].status, Status::Paused);
     let id = q.jobs[0].id.clone();
-    q.action("remove", &id)?;
+    q.remove(&id, false)?;
     assert!(q.jobs.is_empty());
     Ok(())
+}
+#[test]
+fn remove_one_completed_job_only_deletes_on_opt_in() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    for name in ["keep.bin", "delete.bin", "history.bin"] {
+        q.add(input(&format!("https://example.org/{name}")))?;
+        let job = &mut q.jobs[0];
+        job.status = Status::Done;
+        job.folder = tmp.0.clone();
+        job.bytes = 4;
+        fs::write(job.folder.join(&job.name), b"data")?;
+        job.record_file();
+        assert!(job.has_file_stamp());
+    }
+    q.save()?;
+    let reloaded = tmp.queue();
+    let mut q = reloaded.lock().unwrap();
+    let keep = q.jobs[2].id.clone();
+    let delete = q.jobs[1].id.clone();
+    q.remove(&keep, false)?;
+    q.remove(&delete, true)?;
+    assert_eq!(fs::read(tmp.0.join("keep.bin"))?, b"data");
+    assert!(!tmp.0.join("delete.bin").exists());
+    assert_eq!(tmp.queue().lock().unwrap().jobs.len(), 1);
+    q.action("clear", "")?;
+    assert_eq!(fs::read(tmp.0.join("history.bin"))?, b"data");
+    assert!(tmp.queue().lock().unwrap().jobs.is_empty());
+    Ok(())
+}
+#[test]
+fn removal_refuses_wrong_file_and_preserves_job_on_error() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.add(input("https://example.org/demo.bin"))?;
+    let id = q.jobs[0].id.clone();
+    let path = tmp.0.join("demo.bin");
+    q.jobs[0].folder = tmp.0.clone();
+    q.jobs[0].bytes = 4;
+    fs::write(&path, b"data")?;
+    assert!(q.remove(&id, true).is_err());
+    q.jobs[0].status = Status::Done;
+    q.jobs[0].record_file();
+    q.save()?;
+    fs::create_dir(tmp.0.join("test.tmp"))?;
+    assert!(q.remove(&id, true).is_err());
+    fs::remove_dir(tmp.0.join("test.tmp"))?;
+    assert_eq!(fs::read(&path)?, b"data");
+    fs::rename(&path, tmp.0.join("moved.bin"))?;
+    assert!(q.remove(&id, true).is_err());
+    fs::write(&path, b"fake")?;
+    assert!(q.remove(&id, true).is_err());
+    assert_eq!(fs::read(&path)?, b"fake");
+    assert_eq!(q.jobs.len(), 1);
+    assert_eq!(tmp.queue().lock().unwrap().jobs.len(), 1);
+    q.jobs[0].name = "../demo.bin".into();
+    assert!(q.remove(&id, true).is_err());
+    q.remove(&id, false)?;
+    assert_eq!(fs::read(&path)?, b"fake");
+    Ok(())
+}
+#[test]
+fn batch_save_failure_rolls_back_only_new_jobs() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.add(input("https://example.org/kept"))?;
+    let id = q.jobs[0].id.clone();
+    fs::create_dir(tmp.0.join("test.tmp"))?;
+    assert!(
+        q.add_batch(
+            vec![input("https://example.org/new"), input("file:///bad")],
+            None
+        )
+        .is_err()
+    );
+    assert_eq!(q.jobs.len(), 1);
+    assert_eq!(q.jobs[0].id, id);
+    fs::remove_dir(tmp.0.join("test.tmp"))?;
+    assert_eq!(tmp.queue().lock().unwrap().jobs[0].id, id);
+    Ok(())
+}
+#[test]
+fn paired_status_tracks_extension_version() {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let token = m.lock().unwrap().token.clone();
+    for (auth, version) in [
+        ("bad", "0.2.7"),
+        (token.as_str(), ""),
+        (token.as_str(), update::VERSION),
+    ] {
+        let mut req = tiny_http::TestRequest::new()
+            .with_method(Method::Get)
+            .with_path("/status")
+            .with_header(tiny_http::Header::from_bytes("host", ADDRESS).unwrap())
+            .with_header(tiny_http::Header::from_bytes("x-sudm-token", auth).unwrap())
+            .with_header(tiny_http::Header::from_bytes("x-sudm-version", version).unwrap())
+            .into();
+        let response = request(&mut req, &m);
+        let mut q = m.lock().unwrap();
+        if auth == "bad" {
+            assert_eq!(response.0, 403);
+            assert!(q.extension_version.is_none());
+        } else {
+            assert_eq!(response, (200, format!("SuDM {}", update::VERSION)));
+            assert_eq!(q.extension_version.as_deref(), Some(version));
+            assert_eq!(
+                !std::mem::take(&mut q.warning).is_empty(),
+                version.is_empty()
+            );
+        }
+    }
+}
+fn mock_update(m: &Shared) {
+    let mut m = m.lock().unwrap();
+    let u = &mut m.updates;
+    u.changes = Some(("0.2.11".into(), "- Xác nhận nhiều tệp trong một cửa sổ.\n- Hiển thị tiến độ cập nhật và đồng bộ tiện ích trình duyệt.".into()));
+    u.available = true;
+    u.show_dialog = true;
+    u.size = 256 * 1024 * 1024;
+    u.busy = true;
+    u.status = "Đang tải · 128.0 / 256.0 MB".into();
+    u.progress = Some(0.45);
+}
+#[test]
+fn update_dialog_and_toast_activation() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    mock_update(&m);
+    let ctx = egui::Context::default();
+    let mut app = ui::Desktop::new(&ctx, m.clone(), true);
+    let mut frame = |events| {
+        let output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(880., 565.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame(ui),
+        );
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.pos + t.galley.size() * 0.5))
+                }
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    frame(vec![]);
+    let labels = frame(vec![]);
+    assert!(labels.contains_key("45%"));
+    let escape = || egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![escape()]);
+    assert!(!frame(vec![]).contains_key("45%"));
+    notice::activate_update(&m);
+    assert!(std::mem::take(&mut m.lock().unwrap().updates.focus));
+    frame(vec![]);
+    let labels = frame(vec![]);
+    assert!(labels.contains_key("45%"));
+    let pos = labels["Cập nhật và mở lại"];
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+    frame(vec![click(false)]);
+    {
+        let mut q = m.lock().unwrap();
+        assert!(q.updates.restart && !q.updates.can_restart(false));
+        assert!(q.updates.request.is_none());
+        q.prompt(vec![input("https://example.org/pending")])?;
+        assert!(q.update_blocked());
+        q.prompts.clear();
+        q.add(input("https://example.org/waiting"))?;
+        assert!(q.update_blocked());
+    }
+    frame(vec![escape()]);
+    assert!(!m.lock().unwrap().updates.restart);
+    Ok(())
+}
+#[test]
+#[ignore = "Windows preview with simulated notification activation"]
+fn native_update_dialog() -> Result<()> {
+    if std::env::var("SUDM_PREVIEW_UPDATE").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    mock_update(&m);
+    let shared = m.clone();
+    thread::spawn(move || {
+        thread::sleep(std::time::Duration::from_secs(3));
+        notice::activate_update(&shared);
+    });
+    native::run(m, true)
 }
 #[test]
 fn desktop_add_link_and_open_progress() -> Result<()> {

@@ -99,33 +99,39 @@ fn register() -> Result<()> {
     )?;
     Ok(())
 }
-pub fn new_version(version: &str, changes: &str, automatic: bool) -> Result<()> {
-    #[link(name = "combase", kind = "raw-dylib")]
-    unsafe extern "system" {
-        fn RoInitialize(init: u32) -> i32;
-        fn RoUninitialize();
+pub enum Notice {
+    Download(Box<Job>),
+    Update {
+        version: String,
+        changes: String,
+        automatic: bool,
+    },
+}
+pub fn activate_update(shared: &Shared) {
+    let mut m = shared.lock().unwrap();
+    if !m.closing {
+        m.updates.focus = true;
+        m.updates.show_dialog = true;
     }
-    ensure!(
-        unsafe { RoInitialize(1) } >= 0,
-        "Không mở được thông báo Windows."
-    );
-    let result = register().and_then(|_| {
-        let mut toast = Toast::new();
-        toast
-            .text1(format!("SuDM {} → {version}", crate::update::VERSION))
-            .text2(changes)
-            .text3(if automatic {
-                "SuDM đang tải bản mới và sẽ cài khi bạn thoát ứng dụng."
-            } else {
-                "Mở Cài đặt → Cập nhật để tải bản mới."
-            });
-        ToastManager::new(ID).show(&toast)?;
-        Ok(())
-    });
-    unsafe {
-        RoUninitialize();
-    }
-    result
+}
+fn new_version(shared: Shared, version: String, changes: String, automatic: bool) -> Result<()> {
+    register()?;
+    let mut toast = Toast::new();
+    toast
+        .tag("update")
+        .launch("update")
+        .text1(format!("SuDM {} → {version}", crate::update::VERSION))
+        .text2(changes)
+        .text3(if automatic {
+            "Đang tải bản mới. Bấm để xem tiến độ và mở lại SuDM."
+        } else {
+            "Bấm để xem và tải bản mới."
+        })
+        .action(Action::new("Xem cập nhật", "update", ""));
+    ToastManager::new(ID)
+        .on_activated(None, move |_| activate_update(&shared))
+        .show(&toast)?;
+    Ok(())
 }
 fn show(shared: Shared, job: Job) -> Result<()> {
     register()?;
@@ -155,7 +161,7 @@ fn show(shared: Shared, job: Job) -> Result<()> {
     Ok(())
 }
 // Keep a WinRT apartment alive for activation events after a transfer thread exits.
-pub fn start(m: Shared) -> std::sync::mpsc::Sender<Job> {
+pub fn start(m: Shared) -> std::sync::mpsc::Sender<Notice> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         #[link(name = "combase", kind = "raw-dylib")]
@@ -164,11 +170,21 @@ pub fn start(m: Shared) -> std::sync::mpsc::Sender<Job> {
             fn RoUninitialize();
         }
         let result = unsafe { RoInitialize(1) }; // RO_INIT_MULTITHREADED
-        for job in rx {
+        for notice in rx {
             if result < 0 {
                 m.lock().unwrap().warning =
                     format!("Windows không khởi tạo được thông báo · {result:#x}");
-            } else if let Err(e) = show(m.clone(), job) {
+                continue;
+            }
+            let sent = match notice {
+                Notice::Download(job) => show(m.clone(), *job),
+                Notice::Update {
+                    version,
+                    changes,
+                    automatic,
+                } => new_version(m.clone(), version, changes, automatic),
+            };
+            if let Err(e) = sent {
                 m.lock().unwrap().warning = format!("Không gửi được thông báo Windows · {e}")
             }
         }

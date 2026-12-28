@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.2.9
+# Su Download Manager (SuDM) · 0.2.10
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -7,7 +7,9 @@ Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và và
 1. Giải nén trọn thư mục SuDM vào vị trí cố định. Mở **SuDM.exe**. Giữ hai thư mục **bin** và **extension** cạnh tệp EXE. Giao diện được vẽ trực tiếp bằng Rust, không cần WebView2.
 2. Mở **Cài đặt** để chọn nơi lưu, số luồng mỗi tệp (mặc định 8, tối đa 16), số tệp đồng thời (mặc định 3, tối đa 6) và trần độ phân giải video. Ngay trong hộp thoại thêm tệp, kéo thanh chọn 1–16 luồng hoặc bấm nhanh **4**, **8**, **16**. Số luồng này chỉ áp dụng cho một tệp và được lưu khi tạm dừng. Tệp đã tải một phần tiếp tục theo các đoạn cũ khi máy chủ cho phép.
 3. Chọn **Thêm liên kết** hoặc Ctrl+N, dán URL, sửa tên tệp nếu cần rồi chọn **Bắt đầu tải**. Khi mở từ trình duyệt, bấm biểu tượng liên kết ở góc trên phải để xem hoặc sửa URL.
-4. Bấm tên tệp để xem chi tiết hoặc lỗi. Dùng Ctrl+F để tìm. Icon thư mục mở vị trí tệp. Khi đóng SuDM, các lượt tải dở được tạm dừng. Mở lại và nhấn **Tiếp tục**. Xóa khỏi danh sách sẽ giữ tệp đã hoàn tất và xóa các phần tải dở của mục đó.
+4. Bấm tên tệp để xem chi tiết hoặc lỗi. Dùng Ctrl+F để tìm. Icon thư mục mở vị trí tệp. Khi đóng SuDM, các lượt tải dở được tạm dừng. Mở lại và nhấn **Tiếp tục**.
+
+Khi gỡ một mục hoàn tất, SuDM mặc định giữ tệp. Muốn xóa vĩnh viễn, kiểm tra tên và thư mục, đánh dấu **Xóa cả tệp trên ổ đĩa** rồi chọn **Gỡ và xóa tệp**. Tệp không qua Thùng rác. Với lượt tải mới, SuDM kiểm tra mã định danh, thời gian sửa và dung lượng trước khi xóa. Lịch sử cũ chỉ có tên, thư mục và dung lượng. Nếu tệp không còn ở đó, bỏ dấu chọn để chỉ gỡ mục. **Xóa lịch sử hoàn tất** luôn giữ tệp trên ổ đĩa. Gỡ lượt tải dở chỉ dọn các phần tải tạm của lượt đó.
 
 Trong **Thêm liên kết** và hộp thoại nhận từ trình duyệt, **Lưu vào** mặc định theo danh mục. Bấm đường dẫn để chọn thư mục riêng cho lượt này. SuDM giữ nơi đã chọn khi nhận tên mới hoặc tiếp tục tải. Bấm mũi tên quay lại cạnh đường dẫn hoặc đổi danh mục để dùng lại thư mục theo danh mục.
 
@@ -23,11 +25,13 @@ Trong **Cài đặt → Tải xuống → Kết nối và chất lượng**, **�
 
 ## Cập nhật SuDM
 
-Từ 0.2.8, **Cài đặt → Cập nhật** cho phép kiểm tra thủ công hoặc tự kiểm tra lúc mở ứng dụng và mỗi 6 giờ. Thông báo Windows hiển thị phiên bản hiện tại, phiên bản mới và thay đổi chính. Mở **Xem ghi chú đầy đủ** để đọc các thay đổi. Mặc định SuDM tải gói trong nền và cài sau khi thoát hẳn. Nếu đang ở khay, chọn **Thoát SuDM** hoặc dùng **Cài và mở lại SuDM** khi hết lượt tải. Sau khi cập nhật, tải lại tiện ích đã giải nén và làm mới tab trình duyệt.
+Khi bật kiểm tra tự động, SuDM tìm bản mới lúc mở và mỗi 6 giờ. Từ 0.2.10, hộp thoại **Cập nhật SuDM** hiện phiên bản, thay đổi, dung lượng và tiến độ chung. Bấm thông báo Windows khi ứng dụng còn chạy để mở lại hộp thoại, kể cả khi SuDM đang ở khay. Bạn cũng có thể bấm **Cập nhật SuDM** ở thanh bên khi có bản mới.
+
+Chọn **Cập nhật và mở lại** để tải, kiểm tra SHA-256, giải nén và đối chiếu phiên bản EXE cùng tiện ích. Khi đạt 100%, SuDM chờ các lượt tải và yêu cầu trình duyệt hoàn tất, sau đó thoát để thay tệp và mở lại. Nếu đã tải xong, chọn **Cài và mở lại**. Tùy chọn tự tải trong **Cài đặt → Cập nhật** vẫn mặc định bật. Chọn **Để khi thoát** để cài gói đã chuẩn bị vào lần thoát hẳn. Thu xuống khay vẫn giữ ứng dụng chạy.
 
 SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
 
-Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.9` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.10` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
 
 ## Tiến độ và thông báo
 
@@ -55,7 +59,9 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng và tiện ích 0.2.9** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.2.10** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+
+SuDM chỉ cập nhật thư mục **extension** cạnh EXE đang chạy. Nếu có nhiều bản portable, mở **Tiện ích trình duyệt** trong app để xem và sao chép đúng đường dẫn. Nút **Tải lại** của trình duyệt đọc lại thư mục đã nạp. Nếu sai thư mục, tắt tiện ích cũ, nạp đúng thư mục rồi ghép nối lại.
 
 1. Giữ SuDM đang chạy. Trong app, chọn **Tiện ích trình duyệt → Mở thư mục extension**.
 2. Mở trang quản lý tiện ích của trình duyệt, chẳng hạn chrome://extensions, edge://extensions hoặc opera://extensions. Bật **Chế độ nhà phát triển**, chọn **Tải tiện ích đã giải nén / Load unpacked**, rồi chọn thư mục **extension** chứa manifest.json. Ghim biểu tượng Su.
@@ -101,12 +107,14 @@ Cần Rust stable cho Windows x64 và công cụ linker phù hợp. Khi dùng GN
 .\tools\media.ps1
 cargo fmt --check
 cargo test --release --locked
-cargo test --release --locked -- --ignored
+cargo test --release --locked -- --ignored --skip packaged_update
 .\bin\deno.exe run --allow-read tools/check-ui.js
 .\tools\package.ps1
 ```
 
 Các bài thử đánh dấu ignored cần mạng HTTPS, quyền kết nối localhost và bin đầy đủ. Bài thử popup của extension sử dụng linkedom với dữ liệu mô phỏng. Có thể dùng .\tools\package.ps1 -Offline nếu Cargo đã có đủ thư viện. Bản đóng gói nằm trong dist\SuDM và dist\SuDM-Windows-x64.zip. Khi sửa extension, chọn tải lại tiện ích rồi tải lại trang đang thử.
+
+Để thử bản nháp riêng trong `dist\draft`, chạy `tools\package.ps1 -Draft`, sau đó `tools\test-update.ps1 -Draft` và `cargo test --release --locked packaged_update -- --ignored`. Các bài cài đặt dùng thư mục tạm riêng.
 
 ## Nguồn và giấy phép
 

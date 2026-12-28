@@ -5,10 +5,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -25,14 +25,43 @@ pub struct Updates {
     pub status: String,
     pub busy: bool,
     pub available: bool,
-    pub ready: Option<Package>,
+    pub show_dialog: bool,
+    pub focus: bool,
+    pub progress: Option<f32>,
+    pub size: u64,
+    pub failed: bool,
     pub restart: bool,
-    pub staging: bool,
+    ready: Option<Installer>,
+    staging: bool,
     pub request: Option<bool>,
     next: Option<Instant>,
     notified: String,
 }
-pub struct Package {
+struct Installer {
+    child: Child,
+    package: Package,
+    since: Instant,
+}
+impl Updates {
+    pub fn ready(&self) -> bool {
+        self.ready.is_some()
+    }
+    pub fn install(&mut self) {
+        self.restart = true;
+        if !self.busy && !self.ready() {
+            self.request = Some(true);
+        }
+    }
+    pub fn can_restart(&self, blocked: bool) -> bool {
+        self.restart
+            && !blocked
+            && self
+                .ready
+                .as_ref()
+                .is_some_and(|i| i.since.elapsed() >= Duration::from_secs(1))
+    }
+}
+struct Package {
     dir: PathBuf,
     digest: String,
     version: String,
@@ -70,7 +99,7 @@ pub fn summary(notes: &str) -> String {
                 && !line.contains("://")
                 && !line.starts_with("SHA-256")
         })
-        .unwrap_or("Xem nội dung cập nhật trong Cài đặt → Cập nhật.")
+        .unwrap_or("Mở SuDM để xem thông tin bản cập nhật.")
         .trim_start_matches(['-', '*', ' ', '•'])
         .replace(['*', '`'], "");
     if text.chars().count() > 125 {
@@ -185,6 +214,59 @@ mod tests {
         Ok(())
     }
     #[test]
+    #[ignore = "Requires a ZIP built locally by tools/package.ps1 -Draft"]
+    fn packaged_update() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("sudm-qa-{}", uuid::Uuid::new_v4()));
+        let dir = root.join(format!(".sudm-update-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root)?;
+        fs::create_dir(&dir)?;
+        fs::create_dir(root.join("bin"))?;
+        fs::create_dir(root.join("extension"))?;
+        fs::write(root.join("SuDM.exe"), b"old")?;
+        let m = crate::manager::Manager::load(root.join("queue.json"))?;
+        let zip = dir.join(ARCHIVE);
+        let size = fs::copy(Path::new("dist/draft").join(ARCHIVE), &zip)?;
+        let mut hash = Sha256::new();
+        io::copy(&mut fs::File::open(&zip)?, &mut hash)?;
+        let package = Package {
+            dir: dir.clone(),
+            version: VERSION.into(),
+            digest: format!("{:x}", hash.finalize()),
+            manual: true,
+        };
+        let child = prepare(&package, size, &m, i32::MAX as u32)?;
+        {
+            let mut q = m.lock().unwrap();
+            let u = &mut q.updates;
+            assert!(u.progress.unwrap() >= 0.98);
+            assert_eq!(fs::read(root.join("SuDM.exe"))?, b"old");
+            u.ready = Some(Installer {
+                child,
+                package,
+                since: Instant::now() - Duration::from_secs(2),
+            });
+            assert!(!u.can_restart(false));
+            u.install();
+            assert!(!u.can_restart(true));
+            assert!(u.can_restart(false));
+            u.restart = false; // Do not launch an app using a real Windows profile.
+        }
+        on_exit(&m)?;
+        let start = Instant::now();
+        while dir.exists() && start.elapsed() < Duration::from_secs(15) {
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!dir.exists());
+        for file in ["SuDM.exe", "extension/manifest.json", "extension/worker.js"] {
+            assert_eq!(
+                fs::read(root.join(file))?,
+                fs::read(Path::new("dist/draft/SuDM").join(file))?
+            );
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+    #[test]
     #[ignore = "Downloads the public v0.2.7 release without installing it"]
     fn public_github_release() -> Result<()> {
         let data = public_release()?;
@@ -220,12 +302,16 @@ fn verify(path: &Path, digest: &str, size: u64) -> Result<()> {
 }
 fn progress(package: &Package, shared: &Shared, received: u64, size: u64) -> bool {
     let mut m = shared.lock().unwrap();
+    m.updates.progress = Some(0.9 * received as f32 / size as f32);
     m.updates.status = format!(
-        "Đang tải v{} · {}%",
-        package.version,
-        received.saturating_mul(100) / size
+        "Đang tải · {:.1} / {:.1} MB",
+        received as f64 / 1048576.,
+        size as f64 / 1048576.
     );
-    m.closing || (!package.manual && !(m.settings.check_updates && m.settings.auto_update))
+    m.closing
+        || !(package.manual
+            || m.updates.restart
+            || (m.settings.check_updates && m.settings.auto_update))
 }
 fn client() -> Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder()
@@ -281,7 +367,7 @@ fn fetch(root: &Path, package: &Package, size: u64, shared: &Shared, public: boo
         fetch_public(&zip, &package.version, size, |n| {
             progress(package, shared, n, size)
         })?;
-        return verify(&zip, &package.digest, size);
+        return Ok(());
     }
     let mut child = gh(root)?
         .args([
@@ -312,9 +398,62 @@ fn fetch(root: &Path, package: &Package, size: u64, shared: &Shared, public: boo
         }
         thread::sleep(Duration::from_millis(350));
     }
-    verify(&zip, &package.digest, size)
+    Ok(())
 }
-fn check(shared: &Shared, manual: bool) -> Result<()> {
+fn prepare(package: &Package, size: u64, shared: &Shared, parent: u32) -> Result<Child> {
+    let lock = {
+        let mut m = shared.lock().unwrap();
+        m.updates.status = "Đang xác minh SHA-256…".into();
+        m.updates.progress = Some(0.9);
+        m.lock_path()
+    };
+    verify(&package.dir.join(ARCHIVE), &package.digest, size)?;
+    let powershell = PathBuf::from(std::env::var_os("SystemRoot").context("Thiếu SystemRoot")?)
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let mut child = Command::new(powershell)
+        .creation_flags(0x08000000)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("../tools/install-update.ps1"),
+        ])
+        .env("SUDM_STAGE", &package.dir)
+        .env("SUDM_HASH", &package.digest)
+        .env("SUDM_VERSION", &package.version)
+        .env("SUDM_LOCK", lock)
+        .env("SUDM_PID", parent.to_string())
+        .env("SUDM_INTERACTIVE", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("Không khởi động được trình cập nhật.")?;
+    let output = BufReader::new(child.stdout.take().unwrap());
+    for line in output.lines().map_while(Result::ok) {
+        if line == "READY" {
+            return Ok(child);
+        }
+        if let Some((done, total)) = line
+            .strip_prefix("EXTRACT ")
+            .and_then(|s| s.split_once(' '))
+            && let (Ok(done), Ok(total)) = (done.parse::<u64>(), total.parse::<u64>())
+            && total > 0
+            && done <= total
+        {
+            let mut m = shared.lock().unwrap();
+            m.updates.status = "Đang giải nén và kiểm tra ứng dụng cùng tiện ích…".into();
+            m.updates.progress = Some(0.91 + 0.08 * done as f32 / total as f32);
+        }
+    }
+    let _ = child.wait();
+    anyhow::bail!("Không thể chuẩn bị gói cập nhật. Kiểm tra dung lượng và phiên bản trong gói.")
+}
+fn check(
+    shared: &Shared,
+    manual: bool,
+    notifications: &std::sync::mpsc::Sender<crate::notice::Notice>,
+) -> Result<()> {
     let root = std::env::current_exe()?.parent().unwrap().to_owned();
     let (data, public) = if let Ok(data) = public_release() {
         (data, true)
@@ -342,6 +481,8 @@ fn check(shared: &Shared, manual: bool) -> Result<()> {
     else {
         let mut m = shared.lock().unwrap();
         m.updates.available = false;
+        m.updates.restart = false;
+        m.updates.show_dialog = false;
         m.updates.changes = None;
         m.updates.status = "Bạn đang dùng phiên bản mới nhất.".into();
         return Ok(());
@@ -355,27 +496,26 @@ fn check(shared: &Shared, manual: bool) -> Result<()> {
         let download = manual || (m.settings.check_updates && m.settings.auto_update);
         let notify = m.updates.notified != version && m.settings.check_updates;
         m.updates.available = true;
+        m.updates.size = size;
         m.updates.changes = Some((version.clone(), notes));
         m.updates.status = format!("Có SuDM v{version} · {:.1} MB", size as f64 / 1048576.);
         if notify {
             m.updates.notified = version.clone();
-            m.warning =
-                format!("SuDM {VERSION} → {version}\n{short}\nXem thêm trong Cài đặt → Cập nhật.");
+            m.updates.show_dialog = true;
         }
+        m.updates.staging = download;
+        m.updates.progress = download.then_some(0.);
         (notify, download)
     };
     if notify {
-        let _ = crate::notice::new_version(&version, &short, download);
+        let _ = notifications.send(crate::notice::Notice::Update {
+            version: version.clone(),
+            changes: short,
+            automatic: download,
+        });
     }
     if !download {
         return Ok(());
-    }
-    {
-        let mut m = shared.lock().unwrap();
-        if m.closing {
-            return Ok(());
-        }
-        m.updates.staging = true;
     }
     let dir = root.join(format!(".sudm-update-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&dir).context("Không ghi được vào thư mục SuDM.")?;
@@ -385,76 +525,88 @@ fn check(shared: &Shared, manual: bool) -> Result<()> {
         digest,
         manual,
     };
-    if let Err(err) = fetch(&root, &package, size, shared, public) {
-        let _ = fs::remove_dir_all(&package.dir);
-        return Err(err);
-    }
+    let child = fetch(&root, &package, size, shared, public)
+        .and_then(|()| prepare(&package, size, shared, std::process::id()))
+        .inspect_err(|_| {
+            let _ = fs::remove_dir_all(&package.dir);
+        })?;
     let mut m = shared.lock().unwrap();
-    m.updates.status = format!(
-        "Đã kiểm tra v{} · Sẽ cài khi thoát hẳn SuDM.",
-        package.version
-    );
-    m.updates.ready = Some(package);
+    m.updates.status = "Đã xác minh ứng dụng và tiện ích. Sẵn sàng cài đặt.".into();
+    m.updates.progress = Some(1.);
+    m.updates.ready = Some(Installer {
+        child,
+        package,
+        since: Instant::now(),
+    });
     Ok(())
 }
 
 // Called from the queue scheduler, including while the main window is in the tray.
-pub fn tick(shared: &Shared, m: &mut crate::manager::Manager) {
+pub fn tick(
+    shared: &Shared,
+    m: &mut crate::manager::Manager,
+    notifications: &std::sync::mpsc::Sender<crate::notice::Notice>,
+) {
     let u = &mut m.updates;
     if u.busy || u.ready.is_some() {
         return;
     }
     let now = Instant::now();
-    let due = u.next.get_or_insert(now + Duration::from_secs(5));
+    let due = u.next.get_or_insert(now + Duration::from_secs(1));
     if u.request.is_none() && (!m.settings.check_updates || now < *due) {
         return;
     }
     let manual = u.request.take().unwrap_or(false);
     u.next = Some(now + PERIOD);
     u.busy = true;
+    u.failed = false;
+    u.progress = None;
     u.status = "Đang kiểm tra GitHub…".into();
     let shared = shared.clone();
+    let notifications = notifications.clone();
     thread::spawn(move || {
-        let result = check(&shared, manual);
+        let result = check(&shared, manual, &notifications);
         let mut m = shared.lock().unwrap();
         m.updates.busy = false;
         m.updates.staging = false;
         if let Err(e) = result {
+            m.updates.failed = true;
+            m.updates.progress = None;
+            m.updates.restart = false;
             m.updates.status = e.to_string();
         }
     });
 }
 
-pub fn on_exit(shared: &Shared, lock: &Path) -> Result<()> {
+pub fn on_exit(shared: &Shared) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(3);
     while shared.lock().unwrap().updates.staging && Instant::now() < until {
         thread::sleep(Duration::from_millis(50));
     }
     let mut m = shared.lock().unwrap();
-    let Some(pkg) = m.updates.ready.take() else {
+    let Some(Installer {
+        mut child,
+        package: pkg,
+        ..
+    }) = m.updates.ready.take()
+    else {
         return Ok(());
     };
     if !pkg.manual && !(m.settings.check_updates && m.settings.auto_update) && !m.updates.restart {
+        drop(child.stdin.take());
+        child.wait()?;
         fs::remove_dir_all(pkg.dir)?;
         return Ok(());
     }
-    let powershell = PathBuf::from(std::env::var_os("SystemRoot").context("Thiếu SystemRoot")?)
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    Command::new(powershell)
-        .creation_flags(0x08000000)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            include_str!("../tools/install-update.ps1"),
-        ])
-        .env("SUDM_STAGE", &pkg.dir)
-        .env("SUDM_HASH", pkg.digest)
-        .env("SUDM_VERSION", pkg.version)
-        .env("SUDM_LOCK", lock)
-        .env("SUDM_PID", std::process::id().to_string())
-        .env("SUDM_RESTART", if m.updates.restart { "1" } else { "0" })
-        .spawn()
-        .context("Không khởi động được trình cập nhật.")?;
+    writeln!(
+        child.stdin.take().unwrap(),
+        "{}",
+        if m.updates.restart {
+            "restart"
+        } else {
+            "install"
+        }
+    )
+    .context("Trình cập nhật đã dừng. Hãy mở lại SuDM để thử lại.")?;
     Ok(())
 }
