@@ -14,11 +14,17 @@ function classify(url, type = "") {
   if (/\.(m4s|ts|cmfv|cmfa|vtt|srt|mp4a)$/.test(path) || /video\/mp2t/.test(mime)) return;
   if (/\.m3u8$/.test(path) || mime.includes("mpegurl")) return "HLS";
   if (/\.mpd$/.test(path) || mime.includes("dash+xml")) return "DASH";
+  if (douyinStream(parsed)) return "Video";
   if (/\.(mp4|m4v|webm|mov|mkv|flv|avi|ogv)$/.test(path) || mime.startsWith("video/")) return "Video";
   if (/\.(mp3|aac|oga|ogg|opus|wav|flac|m4a)$/.test(path) || mime.startsWith("audio/")) return "Âm thanh";
   if (
     /\.(png|jpg|jpeg|webp|avif|gif|heic|bmp)$/.test(path) || /^image\/(jpeg|png|gif|webp|avif|bmp)/.test(mime)
   ) return "Ảnh";
+}
+function douyinStream(u) {
+  if (!u || !/(^|\.)douyinvod\.com$/i.test(u.hostname)) return false;
+  const type = u.searchParams.get("mime_type");
+  return type === "video_mp4" || type === "video/mp4";
 }
 function leaf(value) {
   return (value || "").split(/[\\/]/).pop().replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, "").trim()

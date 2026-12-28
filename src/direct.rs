@@ -147,7 +147,7 @@ fn valid_range(h: &HeaderMap, first: u64, end: u64, total: u64) -> bool {
 pub struct MediaPage;
 impl std::fmt::Display for MediaPage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Nguồn là trang web hoặc danh sách phát. Hãy chọn Tự động hoặc Video trên web.")
+        f.write_str("Máy chủ trả về trang web hoặc danh sách phát thay vì tệp. Nếu cần đăng nhập, hãy tải bằng trình duyệt.")
     }
 }
 impl std::error::Error for MediaPage {}

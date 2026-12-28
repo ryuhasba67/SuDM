@@ -254,6 +254,7 @@ fn file_kind(name: &str, media: bool) -> usize {
 #[derive(Clone)]
 enum Dialog {
     Add,
+    BatchResult(usize, Vec<String>),
     Detail(String),
     Connect,
     Remove(String),
@@ -276,7 +277,7 @@ pub struct Desktop {
     query: String,
     sort: u8,
     modal: Option<Dialog>,
-    browser: Option<Input>,
+    browser: Vec<Input>,
     preview: crate::preview::Preview,
     show_url: bool,
     url: String,
@@ -343,7 +344,7 @@ impl Desktop {
             query: String::new(),
             sort: 0,
             modal: None,
-            browser: None,
+            browser: Vec::new(),
             preview: Default::default(),
             show_url: false,
             url: String::new(),
@@ -386,7 +387,7 @@ impl Desktop {
         self.message.clear()
     }
     fn add_dialog(&mut self) {
-        self.browser = None;
+        self.browser.clear();
         self.preview = Default::default();
         self.show_url = false;
         self.url.clear();
@@ -400,7 +401,7 @@ impl Desktop {
         self.modal.is_some()
     }
     pub fn popup_title(&self) -> &'static str {
-        if self.browser.is_some() {
+        if !self.browser.is_empty() || matches!(self.modal, Some(Dialog::BatchResult(..))) {
             "SuDM · Tải xuống từ trình duyệt"
         } else {
             "SuDM · Chi tiết lượt tải"
@@ -413,10 +414,10 @@ impl Desktop {
             && matches!(self.modal, None | Some(Dialog::Detail(_)))
         {
             let prompt = self.manager.lock().unwrap().prompts.pop_front();
-            if let Some(input) = prompt {
+            if let Some(inputs) = prompt {
                 self.add_dialog();
-                self.url = input.url.clone();
-                self.browser = Some(input);
+                self.url = inputs[0].url.clone();
+                self.browser = inputs;
             }
         }
         let (settings, jobs, warning) = {

@@ -44,6 +44,7 @@ fn modes_and_paths() {
         "https://v.douyin.com/-Example/",
         "https://www.douyin.com/user/demo?modal_id=123",
         "https://test.org/foo.M3U8?a=1",
+        "https://test.org/export/video.m3u8",
         "https://test.org/a.mpd",
     ] {
         assert!(is_media(&parse_url(u).unwrap()))
@@ -54,6 +55,29 @@ fn modes_and_paths() {
     assert_eq!(clean_name("CON.txt"), "_CON.txt");
     assert_eq!(clean_name("..\\..\\a.jpg"), "_.._a.jpg");
     assert_eq!(clean_name(".."), "download");
+}
+#[test]
+fn documents_never_fall_back_to_web_video() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    for link in [
+        "https://www.facebook.com/groups/insights/export_page_insights_file/?export_run_id=1",
+        "https://example.org/export?id=2",
+        "https://www.facebook.com/report.XLSX",
+    ] {
+        q.add(input(link))?;
+    }
+    let mut file = input("https://www.facebook.com/download?id=3");
+    file.filename = "Report.xlsx".into();
+    q.add(file)?;
+    let mut browser = input("https://example.org/opaque");
+    browser.media_hint = Some(false);
+    q.add(browser)?;
+    assert!(q.jobs.iter().all(|j| !j.media && !j.auto_mode));
+    q.add(input("https://example.org/player"))?;
+    assert!(q.jobs[0].auto_mode);
+    Ok(())
 }
 #[test]
 fn persistence_and_control() -> Result<()> {
@@ -142,7 +166,7 @@ fn native_browser_dialog() -> Result<()> {
     demo.filename = "Khám phá Đà Nẵng · 4K.mkv".into();
     demo.size = 845_509_827;
     demo.mode = "direct".into();
-    q.prompt(demo)?;
+    q.prompt(vec![demo])?;
     drop(q);
     native::run(m, true)
 }
@@ -151,11 +175,59 @@ fn gallery_prompts_are_bounded() -> Result<()> {
     let tmp = Sandbox::new();
     let m = tmp.queue();
     let mut q = m.lock().unwrap();
+    assert!(q.prompt(vec![]).is_err());
+    assert!(q.prompt(vec![input("file:///bad")]).is_err());
+    assert!(q.prompts.is_empty());
     for n in 0..128 {
-        q.prompt(input(&format!("https://example.org/{n}.jpg")))?;
+        q.prompt(vec![input(&format!("https://example.org/{n}.jpg"))])?;
     }
-    assert!(q.prompt(input("https://example.org/extra.jpg")).is_err());
+    assert!(
+        q.prompt(vec![input("https://example.org/extra.jpg")])
+            .is_err()
+    );
     assert_eq!(q.prompts.len(), 128);
+    Ok(())
+}
+#[test]
+fn batch_keeps_valid_files_and_reports_each_rejection() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    let existing = input("https://example.org/existing.jpg");
+    q.add(existing.clone())?;
+    q.pending.take();
+    assert!(q.prompt(vec![existing.clone()]).is_err());
+    let first = input("https://example.org/first.jpg");
+    let mut bad = input("file:///private");
+    bad.filename = "bad.jpg".into();
+    q.prompt(vec![
+        first.clone(),
+        bad,
+        existing,
+        first,
+        input("https://example.org/last.pdf"),
+    ])?;
+    let group = q.prompts.pop_front().unwrap();
+    assert!(group[1].url.is_empty());
+    let errors = q.add_batch(group, None)?;
+    assert_eq!(errors.len(), 3);
+    for (error, name) in errors
+        .iter()
+        .zip(["2. bad.jpg", "3. existing.jpg", "4. first.jpg"])
+    {
+        assert!(error.starts_with(name) && !error.contains("file:///"));
+    }
+    assert!(q.pending.is_none());
+    let saved = tmp.queue();
+    let saved = saved.lock().unwrap();
+    assert_eq!(
+        saved
+            .jobs
+            .iter()
+            .map(|j| j.name.as_str())
+            .collect::<Vec<_>>(),
+        ["last.pdf", "first.jpg", "existing.jpg"]
+    );
     Ok(())
 }
 #[test]
@@ -215,10 +287,12 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     assert!(m.lock().unwrap().jobs.is_empty());
     let mut second = input("https://example.org/recording.mkv");
     second.mode = "direct".into();
-    m.lock().unwrap().prompt(second)?;
+    m.lock().unwrap().prompt(vec![second])?;
     frame(vec![]);
     let mut out = frame(vec![]);
-    for label in ["recording.mkv", "16", "Bắt đầu tải"] {
+    let click = |frame: &mut dyn FnMut(Vec<egui::Event>) -> egui::FullOutput,
+                 out: &egui::FullOutput,
+                 label: &str| {
         let pos = out
             .shapes
             .iter()
@@ -249,7 +323,10 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
                 egui::Event::Paste("Video tự chọn.mkv".into()),
             ]);
         }
-        out = frame(vec![]);
+        frame(vec![])
+    };
+    for label in ["recording.mkv", "16", "Bắt đầu tải"] {
+        out = click(&mut frame, &out, label);
     }
     let q = m.lock().unwrap();
     assert_eq!(q.jobs[0].lane_limit, Some(16));
@@ -258,6 +335,57 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     assert_eq!(q.jobs[0].category, "Video");
     drop(q);
     assert_eq!(tmp.queue().lock().unwrap().jobs[0].lane_limit, Some(16));
+    let body = r#"[
+        {"url":"https://example.org/0.jpg","mode":"direct"},
+        {"url":"https://example.org/1.jpg"},{"url":"https://example.org/2.jpg"},
+        {"url":"https://example.org/3.jpg"},{"url":"https://example.org/4.jpg"},
+        {"url":"https://example.org/5.jpg"},{"url":"https://example.org/6.jpg"},
+        {"url":"https://example.org/7.jpg"},{"url":"https://example.org/8.jpg"},
+        {"url":"https://example.org/9.jpg"}
+    ]"#;
+    let mut group = tiny_http::TestRequest::new()
+        .with_method(Method::Post)
+        .with_path("/prompt")
+        .with_header(tiny_http::Header::from_bytes("host", ADDRESS).unwrap())
+        .with_header(tiny_http::Header::from_bytes("x-sudm-token", token.as_str()).unwrap())
+        .with_body(body)
+        .into();
+    assert_eq!(request(&mut group, &m).0, 202);
+    assert_eq!(m.lock().unwrap().prompts.len(), 1);
+    frame(vec![]);
+    let out = frame(vec![]);
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="10 tệp đã chọn"))
+    );
+    click(&mut frame, &out, "Bắt đầu tải");
+    let q = m.lock().unwrap();
+    assert!(q.prompts.is_empty() && q.pending.is_none());
+    assert_eq!(q.jobs.len(), 11);
+    assert!(
+        q.jobs[..10]
+            .iter()
+            .all(|j| j.folder == tmp.0.join("Pictures") && !j.media)
+    );
+    assert_eq!(tmp.queue().lock().unwrap().jobs.len(), 11);
+    drop(q);
+    m.lock().unwrap().prompt(vec![
+        input("https://example.org/new.jpg"),
+        input("https://example.org/1.jpg"),
+    ])?;
+    frame(vec![]);
+    let out = frame(vec![]);
+    click(&mut frame, &out, "Bắt đầu tải");
+    let out = frame(vec![]);
+    for label in ["Đã thêm 1/2 tệp", "2. 1.jpg"] {
+        assert!(out.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with(label))
+        ));
+    }
+    click(&mut frame, &out, "Đóng");
+    assert!(!app.popup_open());
+    assert_eq!(m.lock().unwrap().jobs.len(), 12);
     Ok(())
 }
 #[test]

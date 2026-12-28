@@ -1,9 +1,24 @@
 # Tiến độ Su Download Manager
 
+## 28/12/2026 · Tiếp tục tải nhóm khi có tệp lỗi
+
+- Tiện ích giữ vị trí và tên mục không tìm được nguồn, bỏ URL không hợp lệ trước khi gửi. Khi xác nhận nhóm, SuDM thêm từng tệp đủ điều kiện. Nếu có mục lỗi hoặc trùng, cùng cửa sổ báo số tệp đã thêm, số thứ tự, tên và lý do bỏ qua từng mục. Không tạo tác vụ cho URL không hợp lệ. Lỗi trong khi tải vẫn hiện riêng ở từng lượt, các lượt khác tiếp tục theo giới hạn song song. Nếu không ghi được hàng đợi, chỉ hoàn tác các mục mới của lần xác nhận đó.
+- Đạt cargo fmt --check, git diff --check, cargo metadata --offline --no-deps --locked --format-version 1, node --check và tools/check-ui.js trong Chrome với DOMParser cùng API giả lập. Có thử nguồn Douyin chưa xác định trong nhóm có một video hợp lệ. Đạt 6 bài kiểm tra HTTP độc lập và 4 bài Rust cô lập qua cargo test --manifest-path target/check-sudm/Cargo.toml --offline. Nhóm 5 mục thêm được 2 tệp, báo 3 lỗi và giữ nguyên lượt tải cũ khi đọc lại. Đã thử lỗi lưu với nhóm có cả mục hợp lệ và lỗi.
+- Đã bổ sung bài thử giao diện Windows cho nhóm 10 tệp và kết quả thêm 1/2 tệp. Chưa chạy được bộ đầy đủ và build Windows vì thiếu anyhow 1.0.105 trong cache, không phân giải được máy chủ Cargo. git ls-remote không phân giải được github.com. Giữ bản nháp ở draft/gold-theme-http-queue. Chưa tăng phiên bản, tạo tag hay phát hành. Khi phát hành cần cập nhật cả ứng dụng và tiện ích.
+
+## 28/12/2026 · Tải nhóm, báo cáo từ trình duyệt và nguồn phát Douyin
+
+- Chọn nhiều mục gửi một mảng đến /prompt. Ứng dụng vẫn nhận một đối tượng cho một tệp và giữ /add cho tiện ích cũ. Hộp thoại nhóm liệt kê tệp, áp dụng thư mục chung hoặc tự phân loại từng tệp. Lưu hàng đợi một lần, hoàn tác phần vừa thêm nếu không thể ghi hàng đợi. Theo dõi từng tệp trong cửa sổ chính.
+- Trả lời sự kiện chọn tên của Chrome khi ID còn hiệu lực, chỉ hủy sau khi SuDM trả 202 và chỉ dọn mục bị ngắt. Giữ yêu cầu xuất báo cáo và tài liệu tạo động trong trình duyệt, kể cả khi chuyển hướng. Chặn chuyển nhầm tệp trực tiếp hoặc tài liệu sang yt-dlp khi nhận trang đăng nhập.
+- Douyin dùng nguồn phát của trình phát, thông tin video trên trang và các yêu cầu phát cùng tab. Đối chiếu ID nếu có. Nếu có nhiều nguồn chưa rõ, nút nổi hiện danh sách để chọn. Popup và menu chuột phải cũng hỏi tab đang phát. Không thêm quyền và không sao chép cookie.
+- Đạt cargo fmt --check, git diff --check, cargo metadata --offline --no-deps --locked --format-version 1 và node --check. Chạy tools/check-ui.js trong Chrome với DOMParser thay linkedom, API tiện ích và nguồn phát mô phỏng. Kiểm tra 10 tệp qua một yêu cầu, lỗi khi gửi, thứ tự xử lý ID, báo cáo chuyển hướng, tệp tĩnh và chọn nguồn Douyin. Đạt 6 bài rustc --edition 2024 -O --test src/direct/transfer.rs và 3 bài cô lập bằng cargo test --manifest-path target/check-sudm/Cargo.toml --offline với các đoạn mã hàng đợi, thư mục, định dạng và phụ thuộc mô phỏng.
+- Đã thêm bài kiểm tra giao diện xác nhận 10 tệp trong src/tests.rs. Chưa chạy được bộ kiểm thử đầy đủ và build Windows. cargo test và cargo build với --release --locked --offline thiếu anyhow 1.0.105, Cargo trực tuyến không phân giải được index.crates.io. Máy Linux thiếu target Windows và PowerShell. Chưa thử tiện ích đã cài, báo cáo Facebook hay video Douyin bằng tài khoản thật. Chưa phát hành các thay đổi này.
+
 ## 28/12/2026 · Kích hoạt lại phát hành v0.2.9
 
 - Xác nhận người dùng đã đẩy main và tag v0.2.9 trong cùng lệnh. GitHub API trả đúng đối tượng tag 74356fe, workflow 471274664 ở trạng thái active, 0 lượt chạy và 0 check suite trên 7dc552e. Latest lúc kiểm tra là v0.2.8. Chưa có log để xác định lý do bỏ lỡ sự kiện.
-- Giữ nguyên tag. Thêm Run workflow trên main và kích hoạt khi commit sửa release.yml trên main có dấu [release v0.2.9]. Mọi cách chạy đều checkout tag v0.2.9 và dùng cùng phiên bản để kiểm tra EXE, tiện ích và đăng bản phát hành. Đã kiểm tra cấu hình bằng PyYAML, đối chiếu tag với Git và chạy git diff --check. Cần xác nhận kết quả thực tế trên GitHub Actions sau khi đẩy thay đổi.
+- Giữ nguyên tag. Thêm Run workflow trên main và kích hoạt khi commit sửa release.yml trên main có dấu [release v0.2.9]. Mọi cách chạy đều checkout tag v0.2.9 và dùng cùng phiên bản để kiểm tra EXE, tiện ích và đăng bản phát hành. Đã kiểm tra cấu hình bằng PyYAML, đối chiếu tag với Git và chạy git diff --check.
+- Sau khi đẩy 09b3965 lên main, [lượt chạy 52255212183](https://github.com/ryuhasba67/SuDM/actions/runs/52255212183) thành công trên Windows. Đạt cargo fmt, cargo test --release --locked, tools/check-ui.js bằng Deno, media_fixture, đóng gói, kiểm tra phiên bản, cài đặt, khôi phục và đối chiếu SHA-256. GitHub API releases/latest xác nhận [v0.2.9](https://github.com/ryuhasba67/SuDM/releases/tag/v0.2.9) được công bố ngày 28/12/2026 lúc 15:22 giờ Việt Nam. SuDM-Windows-x64.zip có 258.833.266 byte, SHA-256 `1e96c023647c0e76ea848663795017a11684f3b8a865c9530dfe0052f51659c3`. Đã đối chiếu các điều kiện nhận bản cập nhật của 0.2.8. Chưa kiểm tra cập nhật trên máy người dùng thực tế.
 
 ## 28/12/2026 · Chuẩn bị phát hành v0.2.9
 

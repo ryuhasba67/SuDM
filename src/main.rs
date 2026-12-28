@@ -34,26 +34,39 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
     if req.method() == &Method::Get && req.url() == "/status" {
         return (200, "Đã kết nối".into());
     }
+    let prompt = req.url() == "/prompt";
+    let limit = if prompt { 128 * 20000 } else { 20000 };
     if req.method() != &Method::Post
         || !matches!(req.url(), "/add" | "/prompt")
-        || req.body_length().is_none_or(|s| s > 20000)
+        || req.body_length().is_none_or(|s| s > limit)
     {
         return (400, "Yêu cầu không hợp lệ".into());
     }
     let mut body = String::new();
     if req
         .as_reader()
-        .take(20001)
+        .take(limit as u64 + 1)
         .read_to_string(&mut body)
-        .is_ok()
-        && let Ok(input) = serde_json::from_str::<Input>(&body)
+        .is_err()
+        || body.len() > limit
     {
-        if req.url() == "/prompt" {
-            return match m.lock().unwrap().prompt(input) {
+        return (400, "Dữ liệu không hợp lệ".into());
+    }
+    if prompt {
+        let items = if body.trim_start().starts_with('[') {
+            serde_json::from_str::<Vec<Input>>(&body)
+        } else {
+            serde_json::from_str::<Input>(&body).map(|input| vec![input])
+        };
+        if let Ok(items) = items
+            && body.len() <= items.len() * 20000
+        {
+            return match m.lock().unwrap().prompt(items) {
                 Ok(()) => (202, "Xác nhận tải trong SuDM".into()),
                 Err(e) => (409, e.to_string()),
             };
         }
+    } else if let Ok(input) = serde_json::from_str::<Input>(&body) {
         return match m.lock().unwrap().add(input) {
             Ok(()) => (200, "Đã thêm vào SuDM".into()),
             Err(e) => (400, e.to_string()),

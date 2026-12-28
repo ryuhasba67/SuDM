@@ -82,7 +82,10 @@ impl Preview {
                             let _ = tx.send(info);
                             return;
                         }
-                        Err(e) if input.mode == "auto" && e.is::<direct::MediaPage>() => {}
+                        Err(e)
+                            if e.is::<direct::MediaPage>()
+                                && parse_url(&input.url)
+                                    .is_ok_and(|url| input.allow_page_fallback(&url)) => {}
                         _ => return,
                     }
                 }
@@ -110,8 +113,8 @@ impl Preview {
                 _ => {}
             }
         }
-        if input.mode == "auto" {
-            input.media_hint = Some(self.info.media);
+        if input.mode == "auto" && self.info.media {
+            input.media_hint = Some(true);
         }
         if !self.info.name.is_empty()
             && (self.info.media || !self.pending() && self.info.size.is_some())

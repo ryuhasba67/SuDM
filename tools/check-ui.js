@@ -152,16 +152,42 @@ async function take(d = download) {
       "Async filename handling",
     );
   });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   return actions.join(",");
 }
 expect(
-  await take() === "prompt,cancel-42,erase-42-interrupted,suggest",
-  "Take over after acknowledgment only",
+  await take() === "prompt,suggest,cancel-42,erase-42-interrupted",
+  "Resolve filename while the approved download ID is still in progress",
 );
 expect(body.filename === "Phim thử.mkv" && body.url === url, "Filename without local path");
 expect(body.size === 41000, "Send full file length rather than partial response size");
 await take({ ...download, totalBytes: 81000 });
 expect(body.size === 81000, "Prefer current browser transfer size");
+const report = { ...download, filename: "Report.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+for (const url of [
+  "https://www.facebook.com/groups/insights/export_page_insights_file/?export_run_id=123",
+  "https://reports.example.org/api/export?format=xlsx",
+  "https://example.org/download?file=report",
+  "https://example.org/report.aspx?format=excel",
+]) expect(await take({ ...report, url }) === "suggest", "Let the browser finish session-bound reports");
+expect(await take({ ...report, url: "https://example.org/exports/1", finalUrl: "https://cdn.example.org/report.xlsx" }) ===
+  "suggest", "Keep the original export even when it redirects to a static filename");
+expect(await take({ ...report, url: "https://example.org/report.xlsx" }) ===
+  "prompt,suggest,cancel-42,erase-42-interrupted" && body.mode === "direct", "Static document");
+const gallery = Array.from({ length: 10 }, (_, n) => item("https://example.org/" + n + ".jpg", "Ảnh"));
+function sendGroup(entries) {
+  actions.length = 0;
+  return new Promise((resolve) => onWorkerMessage({ action: "send", entries }, { id: "sudm", tab: { id: 4 } }, resolve));
+}
+expect((await sendGroup(gallery)).ok && actions.join() === "prompt" && body.length === 10 &&
+  body.every((e, i) => e.url === gallery[i].url && e.mode === "direct"), "One bridge call for ten files");
+expect((await sendGroup([gallery[0], { url: "file:///bad", filename: "bad.jpg" }, gallery[1]])).ok &&
+  actions.join() === "prompt" && body[0].url === gallery[0].url && body[1].url === "" &&
+  body[1].filename === "bad.jpg" && body[2].url === gallery[1].url, "Keep valid files and flag the rejected source");
+expect(!(await sendGroup([{ url: "file:///bad" }])).ok && !actions.length, "Reject an unsafe single URL");
+expect(!(await sendGroup(Array(129).fill(gallery[0]))).ok && !actions.length, "Reject oversized batch");
+status = 400;
+expect(!(await sendGroup(gallery)).ok && actions.join() === "prompt", "Old desktop cannot open ten separate dialogs");
 for (status of [0, 403, 409, 500]) expect(await take() === "prompt,suggest", "Browser fallback");
 prefs.intercept = false;
 expect(await take() === "suggest", "Opt-out");
@@ -224,7 +250,7 @@ const overlayApi = {
     },
     sendMessage: async (m) => {
       if (m.action === "list") return mediaEntries;
-      sent = m.entry;
+      sent = m.entries || m.entry;
       sentItems.push(sent);
       return { ok: true };
     },
@@ -278,7 +304,7 @@ installOverlay(
   },
   async (url, opts) => {
     detailCalls++;
-    expect(url.endsWith("?aweme_id=123") && opts.mode === "same-origin", "Only request current Douyin video");
+    expect(new URL(url, pageLocation).searchParams.get("aweme_id") === "123" && opts.mode === "same-origin", "Only request current Douyin video");
     return { json: async () => ({ aweme_detail: {
       aweme_id: detailId, video: { play_addr: { url_list: ["https://example.org/play.mp4"] } },
     } }) };
@@ -478,9 +504,11 @@ expect(batch.disabled && !first.checked && !all.indeterminate, "Clear all");
 all.checked = true;
 all.onchange();
 expect(batch.textContent.includes("2 tệp"), "Count selected files");
+const beforeBatch = sentItems.length;
 root.querySelector("#batch").onclick({ isTrusted: true });
 await new Promise((resolve) => setTimeout(resolve, 0));
-expect(sentItems.slice(-2).map((e) => e.name).join(",") === "left.jpg,right.jpg", "Batch only selected photos");
+expect(sentItems.length === beforeBatch + 1 &&
+  sent.map((e) => e.name).join(",") === "left.jpg,right.jpg", "Only one message with selected photos");
 hideCallback();
 observed([{ target: left, isIntersecting: false }, { target: right, isIntersecting: false }]);
 clip.getBoundingClientRect = bounds(0);
@@ -637,6 +665,54 @@ expect(direct.url === clip.src && direct.mode === "direct" && !detailCalls, "Use
 clip.src = "blob:https://www.douyin.com/example";
 expect((await clickVideo()).url === "https://example.org/play.mp4" && detailCalls === 1, "Blob playback URL");
 detailId = "456";
+const playing = "https://v.example.douyinvod.com/play?mime_type=video_mp4&aweme_id=123";
+expect(classify(playing, "application/octet-stream") === "Video", "Douyin stream without file suffix");
+mediaEntries = [item(playing.replace("123", "456")), item(playing, "Video", 1234)];
 const fallback = await clickVideo();
-expect(fallback.url === "https://www.douyin.com/video/123" && fallback.mode === "media", "Reject mismatched video");
+expect(fallback.url === playing && fallback.mode === "direct" && fallback.size === 1234, "Match tab media by video ID");
+mediaEntries = [item(playing.replace("123", "456"))];
+expect(!await clickVideo(), "Do not submit a mismatched clip or send the page back to yt-dlp");
+events.performance = { getEntriesByType: () => [{ name: playing }] };
+expect((await clickVideo()).url === playing, "Recover playback after reload");
+const popupChoice = await new Promise((resolve) => onTopMessage(
+  { action: "douyinVideo", url: "https://www.douyin.com/video/123" }, { id: api.runtime.id }, resolve,
+));
+expect(popupChoice.url === playing, "Popup uses the same active video");
+prefs.token = "test-only";
+status = 202;
+api.tabs.sendMessage = async (id, msg) => id === 4 && msg.action === "douyinVideo" &&
+  msg.url === "https://www.douyin.com/video/123" ? popupChoice : null;
+const fromPopup = (tabId) => new Promise((resolve) => onWorkerMessage(
+  { action: "send", entry: item(pageLocation.href, "Trang"), tabId }, { id: api.runtime.id }, resolve,
+));
+expect((await fromPopup(4)).ok && body.url === playing && body.mode === "direct", "Resolve the popup page before sending");
+expect(!(await fromPopup(5)).ok, "No page fallback in another tab");
+events.performance = null;
+mediaEntries = [1, 2].map((i) => item("https://v.douyinvod.com/" + i + "?mime_type=video_mp4", "Video", 1048576 * i));
+sent = null;
+listeners.pointermove({ isTrusted: true, clientX: 110, clientY: 120, composedPath: () => [clip, post] });
+raf();
+root.querySelector("#go").onclick({ isTrusted: true });
+await new Promise((resolve) => setTimeout(resolve, 0));
+expect(!sent && !root.querySelector("section").hidden && root.querySelectorAll(".choice").length === 2,
+  "Ambiguous preloads require a selection");
+listeners.keydown({ key: "Escape" });
+await root.querySelector("#more").onclick({ isTrusted: true });
+const rows = [...root.querySelectorAll(".choice input")];
+rows[0].checked = rows[1].checked = true;
+rows[1].onchange();
+root.querySelector("#batch").onclick({ isTrusted: true });
+await new Promise((resolve) => setTimeout(resolve, 0));
+expect(sent.length === 2 && sent[0].url === "" && sent[1].mode === "direct",
+  "Unresolved Douyin page keeps its position without blocking the selected video");
+hideCallback();
+listeners.pointermove({ isTrusted: true, clientX: 110, clientY: 120, composedPath: () => [clip, post] });
+raf();
+await root.querySelector("#more").onclick({ isTrusted: true });
+const allSources = root.querySelector("#all input");
+allSources.checked = true;
+allSources.onchange();
+root.querySelector("#batch").onclick({ isTrusted: true });
+await new Promise((resolve) => setTimeout(resolve, 0));
+expect(sent.length === 2 && sent.every((e) => e.mode === "direct"), "All Douyin sources without a duplicate page job");
 console.log("Extension, filenames, download takeover, fallback and hover checks passed");

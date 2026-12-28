@@ -135,8 +135,9 @@ impl Desktop {
         jobs: &[Job],
     ) {
         let (ic, title) = match &dlg {
-            Dialog::Add if self.browser.is_some() => ("download", "Tải xuống từ trình duyệt"),
+            Dialog::Add if !self.browser.is_empty() => ("download", "Tải xuống từ trình duyệt"),
             Dialog::Add => ("plus", "Thêm liên kết"),
+            Dialog::BatchResult(..) => ("layers", "Kết quả thêm tệp"),
             Dialog::Detail(id) => (
                 "download",
                 if jobs.iter().any(|j| j.id == *id && j.status == Done) {
@@ -197,17 +198,20 @@ impl Desktop {
                         ui.set_width(if matches!(dlg, Dialog::Add) { 524. } else { 510. });
                         match dlg {
                             Dialog::Add => {
-                                let (input, enter) = self.download_form(ui, s, c);
+                                let (inputs, enter) = self.download_form(ui, s, c);
                                 let (cancel, yes) = bottom(ui, "Bắt đầu tải", "download", c);
                                 close |= cancel;
                                 if yes || enter {
                                     let result = {
                                         let mut m = self.manager.lock().unwrap();
-                                        let result = m.add_as(input, self.choice);
-                                        if standalone && result.is_ok() {
-                                            next = m.pending.take().map(Dialog::Detail);
-                                        }
-                                        result
+                                        let count = inputs.len();
+                                        m.add_batch(inputs, self.choice).map(|errors| {
+                                            if !errors.is_empty() {
+                                                next = Some(Dialog::BatchResult(count, errors));
+                                            } else if standalone && count == 1 {
+                                                next = m.pending.take().map(Dialog::Detail);
+                                            }
+                                        })
                                     };
                                     if self.result(result) {
                                         self.filter = 0;
@@ -215,6 +219,14 @@ impl Desktop {
                                         close = true;
                                     }
                                 }
+                            }
+                            Dialog::BatchResult(count, ref errors) => {
+                                ui.heading(format!("Đã thêm {}/{count} tệp vào hàng đợi", count - errors.len()));
+                                ui.label("Các tệp bị bỏ qua");
+                                for error in errors {
+                                    ui.colored_label(c.red, error);
+                                }
+                                close |= ui.button("Đóng").clicked();
                             }
                             Dialog::Connect => self.connection(ui, c),
                             Dialog::Detail(ref id) => {
@@ -286,7 +298,7 @@ impl Desktop {
             self.dialog_height = response.response.rect.height().ceil();
         }
         if close || response.should_close() {
-            self.browser = None;
+            self.browser.clear();
             self.preview = Default::default();
             self.modal = next;
             self.message.clear();

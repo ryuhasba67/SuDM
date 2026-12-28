@@ -81,13 +81,13 @@ impl Desktop {
         ui.add_space(3.);
     }
 
-    pub(super) fn download_form(&mut self, ui: &mut Ui, s: &Settings, c: Palette) -> (Input, bool) {
-        ui.spacing_mut().item_spacing.y = 5.;
+    fn single_file(&mut self, ui: &mut Ui, s: &Settings, c: Palette) -> (Input, bool) {
         let mut enter = false;
-        let browser = self.browser.is_some();
+        let browser = !self.browser.is_empty();
         let mut input = self
             .browser
-            .clone()
+            .first()
+            .cloned()
             .filter(|b| b.url == self.url.trim())
             .unwrap_or_default();
         input.media_hint = match input.mode.as_str() {
@@ -154,14 +154,83 @@ impl Desktop {
         }
         enter |= resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         self.preview.apply_name(&mut input);
-        let auto = if s.automatic {
+        (input, enter)
+    }
+    pub(super) fn download_form(
+        &mut self,
+        ui: &mut Ui,
+        s: &Settings,
+        c: Palette,
+    ) -> (Vec<Input>, bool) {
+        ui.spacing_mut().item_spacing.y = 5.;
+        let batch = self.browser.len() > 1;
+        let (mut inputs, enter) = if batch {
+            caption(
+                ui,
+                "layers",
+                &format!("{} tệp đã chọn", self.browser.len()),
+                c,
+            );
+            ScrollArea::vertical()
+                .id_salt("batch-files")
+                .max_height(148.)
+                .show(ui, |ui| {
+                    for (i, file) in self.browser.iter().enumerate() {
+                        if !file.issue.is_empty() {
+                            ui.colored_label(
+                                c.red,
+                                format!("{}. {} — {}", i + 1, file.batch_name(), file.issue),
+                            );
+                            continue;
+                        }
+                        let Ok(url) = parse_url(&file.url) else {
+                            continue;
+                        };
+                        let name = file.preview(&url);
+                        let kind = file_kind(&name, file.media(&url));
+                        let (a, r) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
+                        let p = ui.painter();
+                        mark(
+                            p,
+                            a.left_center() + vec2(10., 0.),
+                            MENU[kind].0,
+                            15.,
+                            c.gold,
+                        );
+                        clipped(
+                            p,
+                            rect(a.left() + 26., a.top(), a.width() - 118., 28.),
+                            &format!("{}. {name}", i + 1),
+                            font(13.),
+                            c.fg,
+                        );
+                        if file.size > 0 {
+                            p.text(
+                                a.right_center(),
+                                Align2::RIGHT_CENTER,
+                                bytes(file.size),
+                                font(12.),
+                                c.sub,
+                            );
+                        }
+                        r.on_hover_text(format!("{}\n{name}", url.host_str().unwrap_or_default()));
+                    }
+                });
+            (self.browser.clone(), false)
+        } else {
+            let (input, enter) = self.single_file(ui, s, c);
+            (vec![input], enter)
+        };
+        let category = |input: &Input| {
             parse_url(&input.url).ok().and_then(|url| {
                 let name = input.preview(&url);
                 s.categories.iter().find(|v| v.matches(url.as_str(), &name))
             })
-        } else {
-            None
         };
+        let auto = s.automatic.then(|| category(&inputs[0])).flatten();
+        let mixed = s.automatic && inputs.iter().skip(1).any(|i| category(i) != auto);
+        let auto = auto.filter(|_| !mixed);
         let default = auto
             .map(|v| format!("Tự động · {}", v.name))
             .unwrap_or_else(|| {
@@ -213,12 +282,13 @@ impl Desktop {
             format!("tối đa {}p", s.quality)
         };
         let tip = match self.mode {
+            _ if batch => "Áp dụng lựa chọn cho cả nhóm. Tự động sẽ xét riêng từng tệp.".into(),
             1 => "Lưu nguyên tệp ở đường dẫn này, không tìm video trong trang.".into(),
             2 => format!("Tìm video trên trang và ghép hình với âm thanh, {quality}."),
             _ if self.preview.info.media => {
                 format!("Video trên web · Chọn {quality} và ghép âm thanh nếu cần.")
             }
-            _ if self.preview.pending() || input.url.is_empty() => {
+            _ if self.preview.pending() || inputs[0].url.is_empty() => {
                 "SuDM tự nhận diện liên kết tệp hoặc trang phát video.".into()
             }
             _ => "Tệp trực tiếp · Giữ nguyên chất lượng và chia luồng khi có thể.".into(),
@@ -261,6 +331,11 @@ impl Desktop {
         }
         .unwrap_or_else(|| s.folder.clone());
         let dest = self.custom_folder.as_ref().unwrap_or(&default_folder);
+        let path = if mixed && self.choice.is_none() && self.custom_folder.is_none() {
+            "Theo danh mục của từng tệp".to_owned()
+        } else {
+            dest.display().to_string()
+        };
         let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
         let custom = self.custom_folder.is_some();
         let mut area = a;
@@ -270,10 +345,7 @@ impl Desktop {
         let r = ui
             .interact(area, ui.id().with("save-folder"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(format!(
-                "{}\nBấm để đổi thư mục cho tệp này",
-                dest.display()
-            ));
+            .on_hover_text(format!("{path}\nBấm để đổi thư mục lưu"));
         ui.painter()
             .rect_filled(a, 7., if r.hovered() { c.tint } else { c.raised });
         mark(
@@ -293,7 +365,7 @@ impl Desktop {
         clipped(
             ui.painter(),
             rect(a.left() + 101., a.top(), a.width() - 140., 36.),
-            &dest.display().to_string(),
+            &path,
             bold(13.5),
             c.fg,
         );
@@ -325,7 +397,6 @@ impl Desktop {
                 c.sub,
             );
         }
-        input.custom_folder = self.custom_folder.clone();
         ui.add_space(4.);
         ui.horizontal(|ui| {
             caption(ui, "network", "Số luồng tối đa", c);
@@ -336,16 +407,26 @@ impl Desktop {
                 ui.spacing_mut().slider_width = 161.;
                 ui.add(Slider::new(&mut self.lane_limit, 1..=16))
                     .on_hover_text(
-                        "Chỉ áp dụng cho tệp này. Số luồng thực tế tùy kích thước tệp và máy chủ.",
+                        "Giới hạn cho mỗi tệp. Số luồng thực tế tùy kích thước tệp và máy chủ.",
                     );
             });
         });
         ui.add_space(4.);
         ui.separator();
-        if !self.available && self.preview.info.media {
+        for input in &mut inputs {
+            if batch && self.mode != 0 {
+                input.mode = ["auto", "direct", "media"][self.mode].into();
+            }
+            input.custom_folder = self.custom_folder.clone();
+            input.lane_limit = Some(self.lane_limit);
+        }
+        if !self.available
+            && inputs
+                .iter()
+                .any(|i| parse_url(&i.url).is_ok_and(|u| i.media(&u)))
+        {
             ui.colored_label(c.red, "Thiếu công cụ video trong thư mục bin.");
         }
-        input.lane_limit = Some(self.lane_limit);
-        (input, enter)
+        (inputs, enter)
     }
 }

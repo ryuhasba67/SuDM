@@ -20,7 +20,7 @@ async function connect(token) {
 async function submit(entry, button) {
   button.disabled = true;
   try {
-    const res = await send({ action: "send", entry });
+    const res = await send({ action: "send", entry, tabId: tab.id });
     note(res);
     if (res.ok) button.innerHTML = icon("check");
     else button.disabled = false;

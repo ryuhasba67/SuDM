@@ -175,7 +175,7 @@ pub struct Manager {
     #[serde(default)]
     pub last_version: String,
     #[serde(skip)]
-    pub prompts: std::collections::VecDeque<Input>,
+    pub prompts: std::collections::VecDeque<Vec<Input>>,
     #[serde(skip)]
     pub foreground: bool,
     #[serde(skip)]
@@ -193,6 +193,8 @@ pub struct Manager {
 #[derive(Deserialize, Clone, Default)]
 pub struct Input {
     pub url: String,
+    #[serde(skip)]
+    pub issue: String,
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
@@ -211,11 +213,30 @@ pub struct Input {
     pub lane_limit: Option<usize>,
 }
 impl Input {
+    pub fn batch_name(&self) -> String {
+        parse_url(&self.url)
+            .map(|url| self.preview(&url))
+            .unwrap_or_else(|_| {
+                if self.filename.is_empty() {
+                    "Tệp chưa có tên".into()
+                } else {
+                    clean_name(&self.filename)
+                }
+            })
+    }
+    pub fn allow_page_fallback(&self, url: &Url) -> bool {
+        self.mode == "auto"
+            && self.media_hint != Some(false)
+            && !file_request(url)
+            && !document_name(&self.filename)
+    }
     pub fn media(&self, url: &Url) -> bool {
         match self.mode.as_str() {
             "media" => true,
             "direct" => false,
-            _ => self.media_hint.unwrap_or_else(|| is_media(url)),
+            _ => self
+                .media_hint
+                .unwrap_or_else(|| !document_name(&self.filename) && is_media(url)),
         }
     }
     pub fn suggested(&self, url: &Url) -> Option<String> {
@@ -280,10 +301,33 @@ pub fn on_domain(url: &Url, domain: &str) -> bool {
     let host = url.host_str().unwrap_or("");
     host == domain || host.strip_suffix(domain).is_some_and(|s| s.ends_with('.'))
 }
+fn file_request(url: &Url) -> bool {
+    let path = url.path().trim_end_matches('/').to_ascii_lowercase();
+    path.split(['/', '_', '-', '.'])
+        .any(|s| matches!(s, "export" | "exports"))
+        || url.query_pairs().any(|(k, _)| {
+            k.split(['_', '-'])
+                .next()
+                .is_some_and(|key| key.eq_ignore_ascii_case("export"))
+        })
+        || document_name(&path)
+}
+fn document_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| {
+        "xls xlsx xlsm ods csv tsv pdf doc docx ppt pptx rtf odt zip rar 7z exe msi"
+            .split_whitespace()
+            .any(|s| s.eq_ignore_ascii_case(ext))
+    })
+}
 pub fn is_media(url: &Url) -> bool {
-    let path = url.path().to_lowercase();
-    [".m3u8", ".mpd"].iter().any(|e| path.ends_with(e))
-        || path.contains("/embed/")
+    let path = url.path().to_ascii_lowercase();
+    if path.ends_with(".m3u8") || path.ends_with(".mpd") {
+        return true;
+    }
+    if file_request(url) {
+        return false;
+    }
+    path.contains("/embed/")
         || [
             "tiktok.com",
             "douyin.com",
@@ -441,23 +485,44 @@ impl Manager {
     pub fn add(&mut self, input: Input) -> Result<()> {
         self.add_as(input, None)
     }
-    pub fn prompt(&mut self, mut input: Input) -> Result<()> {
-        ensure!(!self.closing && self.prompts.len() < 128, "SuDM đang bận");
-        let url = parse_url(input.url.trim())?;
-        input.url = url.to_string();
-        let media = input.media(&url);
+    pub fn prompt(&mut self, mut inputs: Vec<Input>) -> Result<()> {
+        let waiting: usize = self.prompts.iter().map(Vec::len).sum();
         ensure!(
-            !self
+            !self.closing && !inputs.is_empty() && waiting + inputs.len() <= 128,
+            "SuDM đang bận"
+        );
+        let batch = inputs.len() > 1;
+        for input in &mut inputs {
+            let url = match parse_url(input.url.trim()) {
+                Ok(url) => url,
+                Err(e) if batch => {
+                    input.issue = if input.url.is_empty() {
+                        "Không tìm thấy nguồn tải hợp lệ".into()
+                    } else {
+                        e.to_string()
+                    };
+                    input.url.clear();
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            input.url = url.to_string();
+            let media = input.media(&url);
+            if self
                 .jobs
                 .iter()
                 .any(|j| j.url == input.url && j.media == media && j.status != Done)
-                && !self
+                || self
                     .prompts
                     .iter()
-                    .any(|p| p.url == input.url && p.media(&url) == media),
-            "Liên kết đã có trong SuDM"
-        );
-        self.prompts.push_back(input);
+                    .flatten()
+                    .any(|p| p.url == input.url && p.media(&url) == media)
+            {
+                ensure!(batch, "Liên kết đã có trong SuDM");
+                input.issue = "Liên kết đã có trong SuDM".into();
+            }
+        }
+        self.prompts.push_back(inputs);
         self.foreground = true;
         Ok(())
     }
@@ -478,7 +543,36 @@ impl Manager {
         Ok(())
     }
     pub fn add_as(&mut self, input: Input, choice: Option<usize>) -> Result<()> {
+        self.add_batch(vec![input], choice).map(|_| ())
+    }
+    pub fn add_batch(&mut self, inputs: Vec<Input>, choice: Option<usize>) -> Result<Vec<String>> {
+        let count = inputs.len();
+        ensure!((1..=128).contains(&count), "Chọn từ 1 đến 128 tệp");
         ensure!(!self.closing, "SuDM đang đóng");
+        let before = self.jobs.len();
+        let mut errors = Vec::new();
+        for (i, input) in inputs.iter().enumerate() {
+            if let Err(e) = self.insert_job(input, choice) {
+                if count == 1 {
+                    return Err(e);
+                }
+                errors.push(format!("{}. {} — {e}", i + 1, input.batch_name()));
+            }
+        }
+        let added = self.jobs.len() - before;
+        if added > 0
+            && let Err(e) = self.save()
+        {
+            self.jobs.drain(..added);
+            return Err(e);
+        }
+        if count == 1 && self.settings.dialog {
+            self.pending = Some(self.jobs[0].id.clone());
+        }
+        Ok(errors)
+    }
+    fn insert_job(&mut self, input: &Input, choice: Option<usize>) -> Result<()> {
+        ensure!(input.issue.is_empty(), "{}", input.issue);
         let url = parse_url(input.url.trim())?;
         let media = input.media(&url);
         ensure!(
@@ -513,6 +607,7 @@ impl Manager {
             (s.folder.clone(), String::new())
         };
         let scratch = (!s.temp.as_os_str().is_empty()).then(|| s.temp.clone());
+        let auto_mode = input.allow_page_fallback(&url);
         self.jobs.insert(
             0,
             Job {
@@ -520,9 +615,9 @@ impl Manager {
                 url: url.to_string(),
                 name,
                 suggested_name: input.suggested(&url),
-                custom_name: input.custom_name,
-                auto_mode: input.mode == "auto",
-                folder: input.custom_folder.unwrap_or(folder),
+                custom_name: input.custom_name.clone(),
+                auto_mode,
+                folder: input.custom_folder.clone().unwrap_or(folder),
                 category,
                 scratch,
                 route,
@@ -543,13 +638,6 @@ impl Manager {
                 sample: None,
             },
         );
-        if let Err(e) = self.save() {
-            self.jobs.remove(0);
-            return Err(e);
-        }
-        if self.settings.dialog {
-            self.pending = Some(self.jobs[0].id.clone());
-        }
         Ok(())
     }
     pub fn active(&self) -> usize {

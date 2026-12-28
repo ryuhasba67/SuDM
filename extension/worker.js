@@ -56,38 +56,62 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   urls: ["http://*/*", "https://*/*"],
   types: ["media", "xmlhttprequest", "image", "other", "main_frame"],
 }, ["responseHeaders"]);
-async function send(entry, token) {
+async function send(request, token, tabId) {
   try {
     token = token || (await chrome.storage.local.get("token")).token;
     if (!token) return { ok: false, message: "Mở tiện ích để ghép nối SuDM" };
     const headers = { "X-SuDM-Token": token };
     const opts = {
       headers,
-      signal: AbortSignal.timeout(4500),
       redirect: "error",
       credentials: "omit",
       cache: "no-store",
     };
-    if (entry) {
-      if (!webUrl(entry.url)) return { ok: false, message: "Liên kết không hợp lệ" };
+    if (request) {
+      if (tabId != null && request.kind === "Trang" && videoSite(webUrl(request.url)) === "douyin") {
+        const url = videoLink(webUrl(request.url));
+        request = url && await chrome.tabs.sendMessage(tabId, { action: "douyinVideo", url }, { frameId: 0 })
+          .catch(() => null);
+        if (!request || request.kind === "Trang") return { ok: false, message: "Chọn nguồn video trong tab Douyin đang phát" };
+      }
+      const entries = [].concat(request);
+      if (!entries.length || entries.length > 128) return { ok: false, message: "Chọn từ 1 đến 128 tệp" };
+      if (!entries.some((e) => webUrl(e?.url))) return { ok: false, message: "Liên kết không hợp lệ" };
       headers["Content-Type"] = "application/json";
       opts.method = "POST";
-      opts.body = JSON.stringify({
+      // Keep the position and name for the batch report. Never forward an unsafe URL.
+      const items = entries.map((entry) => !webUrl(entry?.url) ? {
+        url: "", filename: leaf(entry?.filename || entry?.name),
+      } : {
         url: entry.url,
         mode: entry.mode,
         filename: entry.filename,
         mime: entry.mime,
         size: entry.mode === "direct" && Number.isSafeInteger(entry.size) && entry.size > 0 ? entry.size : 0,
       });
+      opts.body = JSON.stringify(items.length === 1 ? items[0] : items);
     }
-    const response = await fetch(base + (entry ? "/prompt" : "/status"), opts);
+    opts.signal = AbortSignal.timeout(4500);
+    const response = await fetch(base + (request ? "/prompt" : "/status"), opts);
+    if (Array.isArray(request) && response.status === 400) {
+      return { ok: false, message: "Cập nhật SuDM trên máy tính để tải nhiều tệp cùng lúc" };
+    }
     return {
-      ok: entry ? response.status === 202 : response.ok,
+      ok: request ? response.status === 202 : response.ok,
       message: (await response.text()).slice(0, 120),
     };
   } catch {
     return { ok: false, message: "Hãy mở Su Download Manager trên máy tính" };
   }
+}
+function browserExport(u, name, mime) {
+  // Keep the browser's authenticated request for generated reports and exports.
+  if (/(?:^|[/_-])exports?(?:[/_.-]|$)/i.test(u.pathname) ||
+    [...u.searchParams.keys()].some((k) => /^export(?:[_-]|$)/i.test(k))) return true;
+  const suffix = /\.(?:xlsx?|xlsm|ods|csv|tsv|docx?|pptx?|pdf|rtf|odt)$/i;
+  const document = suffix.test(name) ||
+    /spreadsheet|ms-excel|officedocument|text\/csv|application\/pdf/i.test(mime);
+  return document && !suffix.test(u.pathname.replace(/\/$/, ""));
 }
 async function takeOver(download) {
   const url = webUrl(download.finalUrl || download.url)?.href;
@@ -98,6 +122,7 @@ async function takeOver(download) {
   const { token, intercept } = await chrome.storage.local.get(["token", "intercept"]);
   if (!token || intercept === false) return;
   const name = leaf(download.filename);
+  if ([download.url, download.finalUrl].map(webUrl).some((u) => u && browserExport(u, name, download.mime))) return;
   const entry = item(url, classify(url, download.mime), download.totalBytes, name, download.mime);
   {
     // DownloadItem has no tabId. Only enrich existing exact URL matches.
@@ -122,17 +147,18 @@ async function takeOver(download) {
       });
     }
   }
-  const result = await send(entry, token);
-  if (result.ok) {
-    await chrome.downloads.cancel(download.id);
-    // Limit cleanup to this interrupted placeholder. Never remove a file or a completed record.
-    await chrome.downloads.erase({ id: download.id, state: "interrupted" });
-  }
+  return (await send(entry, token)).ok;
 }
 // Hold filename selection while the local app acknowledges the pre-filled dialog.
 // Always release Chrome on missing pairing, offline app or unsupported download.
 chrome.downloads.onDeterminingFilename.addListener((download, suggest) => {
-  takeOver(download).catch(() => {}).finally(() => suggest());
+  takeOver(download).catch(() => false).then(async (accepted) => {
+    // Chrome requires a live, in-progress ID when responding to the filename event.
+    suggest();
+    if (!accepted) return;
+    await chrome.downloads.cancel(download.id);
+    await chrome.downloads.erase({ id: download.id, state: "interrupted" });
+  }).catch(() => { /* The user may have cancelled or removed the item. */ });
   return true;
 });
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
@@ -150,14 +176,17 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   }
   if (msg.action === "send" || msg.action === "check") {
     (async () => {
-      let entry = msg.action === "send" ? msg.entry : null;
-      if (entry && sender.tab && entry.mode === "direct" && (!entry.filename || !entry.size)) {
-        const cached = (await list(sender.tab.id)).find((e) => e.url === entry.url);
-        if (cached) entry = { ...entry, filename: entry.filename || cached.filename,
-          mime: entry.mime || cached.mime, size: entry.size || cached.size };
-      }
-      return send(entry, msg.token);
-    })().then(respond);
+      if (msg.action === "check") return send(null, msg.token);
+      const entries = msg.entries || [msg.entry];
+      if (!Array.isArray(entries) || (entries.length === 1 && !entries[0])) return { ok: false, message: "Thiếu nguồn tải" };
+      const cache = sender.tab ? await list(sender.tab.id) : [];
+      const items = entries.map((entry) => {
+        const cached = entry?.mode === "direct" && cache.find((e) => e.url === entry.url);
+        return cached ? { ...entry, filename: entry.filename || cached.filename,
+          mime: entry.mime || cached.mime, size: entry.size || cached.size } : entry;
+      });
+      return send(items.length === 1 ? items[0] : items, msg.token, sender.tab ? undefined : msg.tabId);
+    })().then(respond, () => respond({ ok: false, message: "Không đọc được danh sách nguồn" }));
     return true;
   }
 });
@@ -184,7 +213,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== "sudm") return;
   const url = webUrl(info.srcUrl)?.href || info.linkUrl || info.pageUrl;
-  const result = await send(item(url, social(url) || url === info.pageUrl ? "Trang" : classify(url)));
+  const result = await send(item(url, social(url) || url === info.pageUrl ? "Trang" : classify(url)), null, tab.id);
   await chrome.action.setBadgeText({ tabId: tab.id, text: result.ok ? "✓" : "!" });
   await chrome.action.setTitle({ tabId: tab.id, title: result.message });
 });

@@ -297,18 +297,46 @@
   }
   async function douyinPlayback(entry) {
     const id = entry.url.match(/^https:\/\/www\.douyin\.com\/video\/(\d+)$/)?.[1];
-    if (!id || location.origin !== "https://www.douyin.com") return entry;
+    if (!id || location.origin !== "https://www.douyin.com") return [];
+    const filename = "Douyin-" + id + ".mp4";
     try {
-      const response = await fetch("/aweme/v1/web/aweme/detail/?aweme_id=" + id, {
+      const response = await fetch("/aweme/v1/web/aweme/detail/?device_platform=webapp&aid=6383&aweme_id=" + id, {
         mode: "same-origin", redirect: "error", signal: AbortSignal.timeout(4000),
       });
       const { aweme_detail: detail } = await response.json();
       if (detail?.aweme_id === id) {
-        const src = detail.video.play_addr.url_list.find((s) => webUrl(s)?.protocol === "https:");
-        if (src) return item(src, "Video", 0, "Douyin-" + id + ".mp4", "video/mp4");
+        const video = detail.video;
+        for (const addr of [video.play_addr, video.play_addr_h264, ...(video.bit_rate || []).map((b) => b.play_addr)]) {
+          const src = addr?.url_list?.find((s) => webUrl(s)?.protocol === "https:");
+          if (src) return [item(src, "Video", 0, filename, "video/mp4")];
+        }
       }
-    } catch { /* SuDM can still try the video page. */ }
-    return entry;
+    } catch { /* A blob player may already have fetched the file in this tab. */ }
+    const network = await chrome.runtime.sendMessage({ action: "list" }) || [];
+    const candidates = new Map();
+    function add(url, size) {
+      const u = webUrl(url);
+      if (!u || candidates.has(url) || /\.(?:m4s|ts|cmfv|cmfa)$/i.test(u.pathname)) return;
+      const videoId = u.searchParams.get("video_id");
+      const owner = u.searchParams.get("aweme_id") || u.searchParams.get("item_id") ||
+        (/^\d+$/.test(videoId) ? videoId : null);
+      if (owner && owner !== id) return;
+      if (!/(^|\.)douyinvod\.com$/i.test(u.hostname) || /^audio/i.test(u.searchParams.get("mime_type"))) return;
+      candidates.set(url, item(url, "Video", size, filename, "video/mp4"));
+    }
+    for (const e of network) {
+      if (e.kind === "Video" && !e.mime?.startsWith("audio/")) add(e.url, e.size);
+    }
+    // Resource timing also covers playback started before the extension was reloaded.
+    for (const r of window.performance?.getEntriesByType("resource") || []) {
+      if (douyinStream(webUrl(r.name))) add(r.name, 0);
+    }
+    const sources = [...candidates.values()];
+    const matched = sources.filter((e) => {
+      const u = new URL(e.url);
+      return ["aweme_id", "item_id", "video_id"].some((k) => u.searchParams.get(k) === id);
+    });
+    return matched.length ? matched.slice(0, 1) : sources;
   }
   async function download(entries) {
     if (locked || !entries.length) return;
@@ -318,27 +346,49 @@
     feedback.hidden = false;
     feedback.textContent = "Đang gửi…";
     place();
-    let sent = 0, error = "";
+    let error = "";
     try {
+      const sources = [];
       for (const entry of entries) {
         if (!entry) {
-          error = "Chưa tìm thấy link riêng. Mở video hoặc chọn nguồn bằng mũi tên.";
-          break;
+          if (entries.length === 1) error = "Chưa tìm thấy link riêng. Mở video hoặc chọn nguồn bằng mũi tên.";
+          sources.push({ url: "" });
+          continue;
         }
-        const source = entry.kind === "Trang" && videoSite(webUrl(entry.url)) === "douyin"
-          ? await douyinPlayback(entry) : entry;
-        const result = await chrome.runtime.sendMessage({ action: "send", entry: source });
-        if (!result.ok) {
-          error = result.message || "Không thể gửi đến SuDM";
-          break;
+        if (entry.kind === "Trang" && videoSite(webUrl(entry.url)) === "douyin") {
+          const choices = await douyinPlayback(entry).catch(() => []);
+          if (choices.length > 1 && choices.every((c) => entries.some((e) => e.url === c.url))) continue;
+          if (choices.length !== 1) {
+            if (choices.length && entries.length === 1 && current?.isConnected) {
+              locked = false;
+              feedback.hidden = true;
+              menu.hidden = false;
+              more.setAttribute("aria-expanded", "true");
+              renderMenu(choices.map((source, i) => ({
+                entry: { ...source, filename: source.filename.replace(".mp4", "-" + (i + 1) + ".mp4") },
+                meta: [mediaSize(source.size), new URL(source.url).hostname].filter(Boolean),
+              })), "Douyin đã tải trước nhiều video. Chọn nguồn cần tải.");
+              return;
+            }
+            if (entries.length === 1) error = "Chưa xác định được nguồn phát Douyin. Chọn tệp video trong danh sách nguồn.";
+            sources.push({ url: "", filename: "Video Douyin " + entry.name });
+            continue;
+          }
+          sources.push(choices[0]);
+        } else {
+          sources.push(entry);
         }
-        sent++;
+      }
+      if (!error) {
+        const unique = [...new Map(sources.map((e, i) => [e.url || i, e])).values()];
+        const result = await chrome.runtime.sendMessage(unique.length === 1
+          ? { action: "send", entry: unique[0] } : { action: "send", entries: unique });
+        if (!result.ok) error = result.message || "Không thể gửi đến SuDM";
       }
     } catch {
       error = "Tải lại trang để kết nối";
     }
-    const progress = entries.length > 1 ? "Đã gửi " + sent + "/" + entries.length + " tệp" : "";
-    feedback.textContent = error ? [progress, error].filter(Boolean).join(" · ") : progress || "Đã gửi SuDM";
+    feedback.textContent = error || "Đã gửi SuDM";
     place();
     setTimeout(() => {
       locked = false;
@@ -397,8 +447,9 @@
     }
     return [...choices.values()];
   }
-  function renderMenu(choices) {
+  function renderMenu(choices, hint) {
     menu.replaceChildren();
+    if (hint) make("div", menu).textContent = hint;
     if (!choices.length) menu.textContent = "Chưa tìm thấy nguồn. Hãy mở riêng video rồi thử lại.";
     const counts = new Map();
     const checks = [];
@@ -721,6 +772,18 @@
       pointer = null;
       display(anchor, msg);
       return respond(current === anchor);
+    }
+    if (msg.action === "douyinVideo" && sender.id === chrome.runtime.id) {
+      const here = webUrl(location.href);
+      if (videoSite(here) !== "douyin" || videoLink(here) !== msg.url) return respond(null);
+      const players = [...document.querySelectorAll("video")];
+      const player = players.length === 1 ? players[0] : players.find((v) => !v.paused && page(v)?.url === msg.url);
+      const direct = player && primary(player);
+      if (direct?.kind && direct.kind !== "Trang") return respond(direct);
+      douyinPlayback(item(msg.url, "Trang")).then((sources) => {
+        respond(sources.length === 1 ? sources[0] : null);
+      }, () => respond(null));
+      return true;
     }
     if (msg.action !== "scan") return;
     const list = [];
