@@ -1,9 +1,11 @@
-SuDM ghi các phần HTTP trực tiếp vào cùng một tệp tạm và tự điều chỉnh số luồng khi tải tệp lớn.
+SuDM khôi phục cách chia luồng tải HTTP của bản 0.2.10 và giữ cách ghi trực tiếp từng phần trong lúc tải.
 
 ## Điểm mới
 
-- Mỗi phần được ghi ngay vào đúng vị trí. Khi thư mục tạm cùng ổ với nơi lưu, SuDM chỉ cần đồng bộ dữ liệu và đổi tên tệp sau khi tải đủ.
-- Khi còn ít nhất 256 MiB, SuDM bắt đầu với tối đa 8 luồng. Nếu bạn đặt giới hạn cao hơn, ứng dụng thử tăng dần và quay lại mức trước khi tốc độ tăng dưới 8%.
+- Bấm mũi tên cạnh nút tải trên TikTok hoặc Douyin để xem các nguồn có dấu hiệu không watermark ở đầu danh sách. Tiện ích dựa vào địa chỉ và tên tệp khi có thông tin phân biệt.
+- SuDM dùng ngay số luồng đã chọn khi còn đủ phần để tải. Ứng dụng không tự thay đổi giới hạn theo tốc độ mạng.
+- Luồng nào tải xong sẽ nhận phần tiếp theo ngay cả khi SuDM đang lưu tiến độ.
+- Mỗi phần vẫn được ghi vào đúng vị trí trong cùng một tệp tạm. Khi thư mục tạm cùng ổ với nơi lưu, SuDM chỉ cần đồng bộ dữ liệu và đổi tên tệp sau khi tải đủ.
 - SuDM lưu tiến độ từng phần để tiếp tục sau khi bị ngắt. Các lượt tải dở từ bản trước có thể tiếp tục nếu máy chủ xác nhận tệp vẫn khớp.
 
 ## Cập nhật

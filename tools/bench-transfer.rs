@@ -94,11 +94,7 @@ fn measure(mixed: bool, new: bool) {
         Ok(())
     };
     if new {
-        let mut tuner = transfer::Tuner::new(2, SIZE as u64);
-        transfer::run(tuner.lanes, (0..count).collect(), fetch, |_| {
-            Ok(tuner.measure(start.elapsed(), bytes.load(Ordering::Relaxed) as u64))
-        })
-        .unwrap();
+        transfer::run(2, (0..count).collect(), fetch, |_| Ok(())).unwrap();
     } else {
         thread::scope(|s| {
             for i in 0..count {

@@ -1,6 +1,6 @@
 use std::{
     io::{self, Read, Write},
-    sync::mpsc,
+    sync::{Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -21,97 +21,54 @@ pub(crate) fn part_count(size: u64, lanes: usize) -> usize {
     workers * (rounds as usize).clamp(1, MAX_ROUNDS)
 }
 
-// Only probe above eight when there is enough work to compare sustained rates.
-// Let outstanding requests finish after a reduction, without discarding any bytes.
-pub(crate) struct Tuner {
-    pub lanes: usize,
-    limit: usize,
-    baseline: Option<(usize, f64)>,
-    sample: Option<(Duration, u64)>,
-}
-impl Tuner {
-    pub fn new(limit: usize, remaining: u64) -> Self {
-        let lanes = if remaining >= 256 * 1024 * 1024 {
-            limit.min(8)
-        } else {
-            limit
-        };
-        Self {
-            lanes,
-            limit,
-            baseline: None,
-            sample: None,
-        }
-    }
-    pub fn measure(&mut self, elapsed: Duration, bytes: u64) -> usize {
-        if self.baseline.is_none() && self.lanes == self.limit {
-            return self.lanes;
-        }
-        let Some((start, before)) = self.sample else {
-            if elapsed >= Duration::from_secs(1) && bytes > 0 {
-                self.sample = Some((elapsed, bytes));
-            }
-            return self.lanes;
-        };
-        let window = elapsed - start;
-        if window < Duration::from_secs(3) {
-            return self.lanes;
-        }
-        let speed = (bytes - before) as f64 / window.as_secs_f64();
-        if let Some((previous, rate)) = self.baseline.take()
-            && speed < rate * 1.08
-        {
-            self.lanes = previous;
-            self.limit = previous;
-            return previous;
-        }
-        self.sample = Some((elapsed, bytes));
-        if self.lanes < self.limit && speed > 0. {
-            self.baseline = Some((self.lanes, speed));
-            self.lanes = (self.lanes + 4).min(self.limit);
-        }
-        self.lanes
-    }
-}
-
 pub(crate) fn run<E: Send>(
-    mut workers: usize,
+    workers: usize,
     pending: Vec<usize>,
     download: impl Fn(usize) -> Result<(), E> + Sync,
-    mut poll: impl FnMut(usize) -> Result<usize, E>,
+    mut poll: impl FnMut(usize) -> Result<(), E>,
 ) -> Result<(), E> {
+    let mut active = workers.clamp(1, MAX_LANES).min(pending.len());
+    let queue = Mutex::new(pending.into_iter());
+    let stop = || *queue.lock().unwrap() = Vec::new().into_iter();
+    let worker = || loop {
+        // Take the next range immediately, even during a slow checkpoint.
+        let next = queue.lock().unwrap().next();
+        let Some(i) = next else { return Ok(()) };
+        if let Err(error) = download(i) {
+            stop();
+            return Err(error);
+        }
+    };
     let (tx, rx) = mpsc::channel();
-    let mut queue = pending.into_iter();
-    let mut active = 0;
-    let mut next = Instant::now() + Duration::from_millis(120);
     thread::scope(|scope| {
-        loop {
-            if Instant::now() >= next {
-                workers = poll(active)?.clamp(1, MAX_LANES);
-                next = Instant::now() + Duration::from_millis(120);
-            }
-            while active < workers {
-                let Some(i) = queue.next() else { break };
-                let download = &download;
-                let tx = &tx;
-                scope.spawn(move || {
-                    let result =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| download(i)));
-                    let _ = tx.send(result);
-                });
-                active += 1;
-            }
-            if active == 0 {
-                return Ok(());
-            }
-            if let Ok(result) = rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                active -= 1;
-                match result {
-                    Ok(result) => result?,
-                    Err(payload) => std::panic::resume_unwind(payload),
+        for _ in 0..active {
+            let tx = tx.clone();
+            let worker = &worker;
+            scope.spawn(move || {
+                let _ = tx.send(worker());
+            });
+        }
+        drop(tx);
+        let interval = Duration::from_millis(120);
+        let mut next = Instant::now() + interval;
+        while active > 0 {
+            match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(result) => {
+                    result?;
+                    active -= 1;
                 }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Err(error) = poll(active) {
+                        stop();
+                        return Err(error);
+                    }
+                    next = Instant::now() + interval;
+                }
+                // A panicking worker propagates through thread::scope.
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
+        Ok(())
     })
 }
 
@@ -123,14 +80,7 @@ pub(crate) fn copy<E: From<io::Error>>(
     check: impl Fn() -> Result<(), E>,
     mut progress: impl FnMut(u64),
 ) -> Result<(), E> {
-    let mut buf = vec![
-        0;
-        if limit.is_some_and(|n| n >= 16 * 1024 * 1024) {
-            1024 * 1024
-        } else {
-            128 * 1024
-        }
-    ];
+    let mut buf = vec![0; 128 * 1024];
     let mut written = 0;
     let mut used = 0;
     let mut last = Instant::now();
@@ -183,25 +133,45 @@ pub(crate) fn copy<E: From<io::Error>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     #[test]
-    fn large_download_only_keeps_useful_parallelism() {
-        let at = Duration::from_secs;
-        let mut slower = Tuner::new(16, 6_900_000_000);
-        assert_eq!(slower.lanes, 8);
-        assert_eq!(slower.measure(at(1), 100), 8);
-        assert_eq!(slower.measure(at(4), 400), 12);
-        assert_eq!(slower.measure(at(7), 640), 8);
-        assert_eq!(slower.measure(at(12), 1440), 8);
-        let mut faster = Tuner::new(16, 6_900_000_000);
-        faster.measure(at(1), 100);
-        assert_eq!(faster.measure(at(4), 400), 12);
-        assert_eq!(faster.measure(at(7), 850), 16);
-        assert_eq!(faster.measure(at(10), 1310), 12);
-        let mut limited = Tuner::new(6, 6_900_000_000);
-        assert_eq!(limited.measure(at(5), 100), 6);
-        assert_eq!(Tuner::new(16, 100_000_000).lanes, 16);
+    fn fixed_workers_reuse_threads_without_waiting_for_checkpoint() {
+        let (started, ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        let (finished, done) = mpsc::channel();
+        let seen = Mutex::new(std::collections::HashSet::new());
+        let timeout = Duration::from_secs(5);
+        run(
+            16,
+            (0..MAX_PARTS).collect(),
+            |i| {
+                seen.lock().unwrap().insert(thread::current().id());
+                if i < 16 {
+                    started.send(()).unwrap();
+                    wait.lock().unwrap().recv_timeout(timeout).unwrap();
+                }
+                finished.send(i).unwrap();
+                Ok::<_, ()>(())
+            },
+            |active| {
+                assert_eq!(active, 16);
+                for _ in 0..16 {
+                    ready.recv_timeout(timeout).unwrap();
+                }
+                for _ in 0..16 {
+                    release.send(()).unwrap();
+                }
+                let mut parts: Vec<_> = (0..MAX_PARTS)
+                    .map(|_| done.recv_timeout(timeout).unwrap())
+                    .collect();
+                parts.sort_unstable();
+                assert_eq!(parts, (0..MAX_PARTS).collect::<Vec<_>>());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(seen.into_inner().unwrap().len(), 16);
     }
 
     #[test]
@@ -271,7 +241,7 @@ mod tests {
                 }
                 Ok::<_, ()>(())
             },
-            |_| Ok(2),
+            |_| Ok(()),
         )
         .unwrap();
         assert_eq!(seen.into_inner().unwrap(), [4, 5, 8, 1]);
@@ -286,7 +256,7 @@ mod tests {
                 assert_eq!(i, 3);
                 Err(i)
             },
-            |_| Ok(1),
+            |_| Ok(()),
         );
         assert_eq!(result, Err(3));
     }

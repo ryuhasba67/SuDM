@@ -1,5 +1,13 @@
 # Tiến độ Su Download Manager
 
+## 28/12/2026 · SuDM 0.2.12, luồng HTTP cố định và danh sách nguồn TikTok, Douyin
+
+- Trên `draft/http-range-writes` từ 42f8a9d, bỏ tự dò tốc độ và tăng giảm luồng của 0.2.11. Dùng lại nhóm luồng cố định, hàng đợi chung và bộ đệm 128 KiB của 0.2.10. Luồng rảnh lấy phần tiếp theo ngay cả khi đang lưu tiến độ. Giữ ghi trực tiếp vào `payload.part`, lưu `ranges.json` và tiếp tục các phần cũ. Mặc định vẫn là 8 luồng.
+- `cargo test --release --locked --offline large_ranges -- --ignored --nocapture` với 6.900.000.000 byte, 16 luồng, nguồn mô phỏng 96 MiB/s và ổ thật. Cách ghép cuối mất tổng 108,290 giây, riêng hoàn thiện 34,246 giây. Ghi trực tiếp mất 70,273 và 0,620 giây. Cả hai khớp từng byte. Đo trước khi tinh chỉnh nhịp báo cáo khi có luồng kết thúc. Chưa đo nguồn 6,9 GB thực của người dùng. Chạy riêng `https_download`, `https_lanes` thành công. ZIP GitHub 258.833.266 byte đạt 30,7 MiB/s với 8 luồng và 30,6 MiB/s với 16 luồng, SHA-256 khớp cả hai.
+- Trong danh sách mở từ mũi tên cạnh nút tải TikTok và Douyin, ưu tiên nguồn có dấu hiệu không watermark rồi đến nguồn phát. Đưa nguồn có dấu và video tải trước có ID khác xuống dưới. Giữ URL, nút chính và thứ tự trong mỗi nhóm. Chỉ dựa vào thông tin nguồn, chưa thử trên trang thật hoặc xác minh dấu trong khung hình.
+- Đạt `cargo fmt --check`, `cargo test --release --locked --offline` (39 đạt, 10 bỏ qua mặc định), `cargo build --release --locked --offline`, `bin/deno.exe check --cached-only` và `bin/deno.exe run --cached-only --allow-read tools/check-ui.js` với DENO_DIR trỏ tới target/denocache. Đã thử trên DOM mô phỏng cả hai trang, chọn một và nhiều nguồn, nguồn tải trước, giữ URL và trang khác.
+- `tools/package.ps1 -Offline -Draft` tạo `dist/draft/SuDM-Windows-x64.zip`, SHA-256 `2bf26d32973938e0d7c4cc7d1794a0dee5bbf7458e5d2fd861736e4e99685eb8`. EXE và tiện ích cùng phiên bản 0.2.12. `packaged_update` và 5 trường hợp `tools/test-update.ps1 -Draft` đạt. Chưa mở lại cửa sổ do SuDM đang chạy, chưa thay bản đang dùng. Tag `v0.2.12` kích hoạt GitHub Actions để kiểm thử, đóng gói lại và xác minh ZIP trước khi công bố.
+
 ## 28/12/2026 · Chuẩn bị phát hành 0.2.11
 
 - Tiếp tục từ nhánh `draft/http-range-writes`. Đồng bộ ứng dụng, tiện ích, bản xem trước, tài liệu và workflow cho tag `v0.2.11`. Chưa đẩy lên GitHub hoặc thay bản đang sử dụng.

@@ -447,7 +447,43 @@
     }
     return [...choices.values()];
   }
+  // Only rank existing menu rows. Never rewrite a signed URL or change the main button.
+  function videoMenuOrder(choices) {
+    const here = webUrl(location.href);
+    if (!here || (current?.localName !== "video" && !remote) ||
+      !(videoSite(here) === "douyin" || /(^|\.)tiktok\.com$/i.test(here.hostname))) return choices;
+    const pageUrl = choices.find(({ entry }) => entry.kind === "Trang")?.entry.url;
+    const id = (pageUrl || here.href).match(/\/video\/(\d+)(?:[/?#]|$)/)?.[1] ||
+      here.searchParams.get("modal_id") || here.searchParams.get("aweme_id");
+    const groups = { clean: [], playback: [], video: [], download: [], other: [], marked: [], unrelated: [] };
+    function group({ entry, filename }) {
+      const u = webUrl(entry.url);
+      if (!u || entry.kind !== "Video") return groups.other;
+      const owner = ["aweme_id", "item_id", "video_id"].map((key) => u.searchParams.get(key))
+        .find((value) => /^\d+$/.test(value));
+      if (id && owner && owner !== id) return groups.unrelated;
+      const name = u.pathname + "/" + (filename || entry.filename || "");
+      let clean = false;
+      for (const [key, value] of u.searchParams) {
+        if (!/^(?:(?:is|no|without)_?)?(?:wm|water_?mark(?:ed)?)$/i.test(key)) continue;
+        if (!/^(?:0|1|yes|no|true|false)$/i.test(value)) continue;
+        const enabled = /^(?:1|yes|true)$/i.test(value);
+        if (enabled !== /^(?:no|without)/i.test(key)) return groups.marked;
+        clean = true;
+      }
+      if (/(?:^|[\/_.-])playwm(?:[\/_.-]|$)/i.test(name)) return groups.marked;
+      if (clean || /(?:^|[\/_.-])(?:no|without)[_-]?(?:wm|watermark)(?:[\/_.-]|$)/i.test(name)) return groups.clean;
+      if (/(?:^|[\/_.-])watermark(?:ed)?(?:[\/_.-]|$)/i.test(name)) return groups.marked;
+      if (/(?:^|[\/_.-])download(?:_?addr)?(?:[\/_.-]|$)/i.test(name)) return groups.download;
+      if (/(?:^|[\/_.-])play(?:_?addr)?(?:[\/_.-]|$)/i.test(name) ||
+        u.searchParams.get("is_play_url") === "1") return groups.playback;
+      return groups.video;
+    }
+    for (const choice of choices) group(choice).push(choice);
+    return Object.values(groups).flat();
+  }
   function renderMenu(choices, hint) {
+    choices = videoMenuOrder(choices);
     menu.replaceChildren();
     if (hint) make("div", menu).textContent = hint;
     if (!choices.length) menu.textContent = "Chưa tìm thấy nguồn. Hãy mở riêng video rồi thử lại.";

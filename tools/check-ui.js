@@ -705,12 +705,12 @@ expect(!sent && !root.querySelector("section").hidden && root.querySelectorAll("
 listeners.keydown({ key: "Escape" });
 await root.querySelector("#more").onclick({ isTrusted: true });
 const rows = [...root.querySelectorAll(".choice input")];
-rows[0].checked = rows[1].checked = true;
-rows[1].onchange();
+rows[0].checked = rows[2].checked = true;
+rows[2].onchange();
 root.querySelector("#batch").onclick({ isTrusted: true });
 await new Promise((resolve) => setTimeout(resolve, 0));
-expect(sent.length === 2 && sent[0].url === "" && sent[1].mode === "direct",
-  "Unresolved Douyin page keeps its position without blocking the selected video");
+expect(sent.length === 2 && sent[0].url === mediaEntries[1].url && sent[1].url === "",
+  "Unresolved Douyin page keeps its new position without blocking the selected video");
 hideCallback();
 listeners.pointermove({ isTrusted: true, clientX: 110, clientY: 120, composedPath: () => [clip, post] });
 raf();
@@ -721,4 +721,48 @@ allSources.onchange();
 root.querySelector("#batch").onclick({ isTrusted: true });
 await new Promise((resolve) => setTimeout(resolve, 0));
 expect(sent.length === 2 && sent.every((e) => e.mode === "direct"), "All Douyin sources without a duplicate page job");
+hideCallback();
+async function openVideoMenu() {
+  listeners.pointermove({ isTrusted: true, clientX: 110, clientY: 120, composedPath: () => [clip, post] });
+  raf();
+  await root.querySelector("#more").onclick({ isTrusted: true });
+  return [...root.querySelectorAll(".choice button")];
+}
+for (const site of ["www.douyin.com", "www.tiktok.com"]) {
+  pageLocation.href = "https://" + site + "/@demo/video/123";
+  clip.src = "blob:https://" + site + "/demo";
+  const host = site.includes("douyin") ? "v.douyinvod.com" : "v.tiktokcdn.com";
+  const base = "https://" + host + "/";
+  const flag = site.includes("douyin") ? "wm=0" : "no_watermark=1";
+  const clean = base + "clean.mp4?" + flag + "&item_id=123&part=a%2Fb";
+  mediaEntries = [
+    item(clean), item(base + "play.mp4"), item(base + "unknown.mp4"),
+    item(base + "playwm/marked.mp4"), item(base + "marked2.mp4?watermark=1"),
+    item(base + "preload.mp4?watermark=0&aweme_id=456"),
+  ];
+  const buttons = await openVideoMenu();
+  expect(buttons.length === mediaEntries.length + 1 && buttons[0].title === "clean.mp4" &&
+    buttons[1].title === "play.mp4" && buttons[2].title === "unknown.mp4",
+    site + " prefers non-watermarked playback while keeping other choices");
+  buttons[0].onclick({ isTrusted: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent.url === clean && sent.mode === "direct", site + " sends the original URL from the first row");
+  hideCallback();
+}
+pageLocation.href = "https://www.douyin.com/video/123";
+clip.src = "blob:https://www.douyin.com/demo";
+mediaEntries = [item("https://v.douyinvod.com/marked.mp4?wm=1"), item("https://v.douyinvod.com/clean.mp4?watermark=0")];
+sent = null;
+listeners.pointermove({ isTrusted: true, clientX: 110, clientY: 120, composedPath: () => [clip, post] });
+raf();
+root.querySelector("#go").onclick({ isTrusted: true });
+await new Promise((resolve) => setTimeout(resolve, 0));
+expect(!sent && root.querySelectorAll(".choice button").length === 2, "Douyin fallback still asks before sending");
+root.querySelector(".choice button").onclick({ isTrusted: true });
+await new Promise((resolve) => setTimeout(resolve, 0));
+expect(sent.url === mediaEntries[1].url, "Douyin fallback prefers watermark=0");
+hideCallback();
+pageLocation.href = "https://nottiktok.com/video/123";
+clip.src = "https://example.org/current.mp4?wm=1";
+expect((await openVideoMenu())[0].title === "current.mp4", "Unrelated sites keep the hovered item first");
 console.log("Extension, filenames, download takeover, fallback and hover checks passed");

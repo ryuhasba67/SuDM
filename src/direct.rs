@@ -11,13 +11,7 @@ use reqwest::{
     header::*,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    fs::File,
-    io::Read,
-    path::PathBuf,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs::File, io::Read, path::PathBuf, thread, time::Duration};
 use transfer::{MAX_PARTS, part_count};
 
 fn header<'a>(headers: &'a HeaderMap, key: HeaderName) -> &'a str {
@@ -318,11 +312,10 @@ fn download_ranges(
             bytes,
         });
     }
-    let limit = lanes.clamp(1, 16).min(pending.len());
-    let mut tuner = transfer::Tuner::new(limit, plan.size - initial);
+    let workers = lanes.clamp(1, 16).min(pending.len());
     update(m, j, |x| {
         x.set_name(name.to_owned());
-        x.lanes = tuner.lanes;
+        x.lanes = workers;
         x.parts = parts;
         x.total = plan.size;
         x.bytes = initial;
@@ -341,25 +334,20 @@ fn download_ranges(
         });
         bytes
     };
-    let start = Instant::now();
-    let mut peak = tuner.lanes;
     let mut saved = ranges::SavePoint::new(initial);
     let result = transfer::run(
-        tuner.lanes,
+        workers,
         pending,
         |i| fetch(&ranges, i),
         |active| {
             j.check()?;
-            peak = peak.max(active);
             let lengths = ranges.snapshot();
             let bytes = report(&lengths, active);
-            let target = tuner.measure(start.elapsed(), bytes - initial);
-            saved.flush_if_due(&ranges, &lengths, bytes)?;
-            Ok(target)
+            saved.flush_if_due(&ranges, &lengths, bytes)
         },
     );
     let final_counts = ranges.snapshot();
-    report(&final_counts, peak);
+    report(&final_counts, workers);
     if let Err(error) = result {
         ranges.checkpoint(&final_counts)?;
         return Err(error).context("Không thể tải một phần tệp");

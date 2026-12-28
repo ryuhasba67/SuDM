@@ -1,6 +1,6 @@
 //! Synthetic response bytes, real Windows filesystem. No HTTP, TLS or user data.
 use super::*;
-use std::{fs, io::Write, sync::Mutex};
+use std::{fs, io::Write, sync::Mutex, time::Instant};
 
 struct Work(PathBuf);
 impl Work {
@@ -94,7 +94,7 @@ fn resume_out_of_order_after_incomplete_checkpoint() -> Result<()> {
             let (a, b) = out.plan.bounds(i);
             write(&out, i, i as u8 + 1, b - a - out.len(i))
         },
-        |_| Ok(2),
+        |_| Ok(()),
     )?;
     let plan = out.plan.clone();
     let data = fs::read(out.finish()?)?;
@@ -169,13 +169,11 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
             || Ok(()),
         )?)
     };
-    let mut tuner = transfer::Tuner::new(limit, size);
-    let mut peak = if legacy { limit } else { tuner.lanes };
     let mut saved = ranges::SavePoint::new(0);
     let received = std::sync::atomic::AtomicU64::new(0);
     let last = Mutex::new(start);
     transfer::run(
-        peak,
+        limit,
         (0..plan.count).collect(),
         |i| -> Result<()> {
             let (a, b) = plan.bounds(i);
@@ -184,10 +182,10 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
             } else {
                 File::create_new(work.0.join(i.to_string()))?
             };
-            let data = vec![i as u8 + 1; 1024 * 1024];
+            let data = vec![i as u8 + 1; 128 * 1024];
             let mut left = b - a;
             while left > 0 {
-                let n = left.min(if legacy { 128 * 1024 } else { 1024 * 1024 });
+                let n = left.min(data.len() as u64);
                 if rate > 0 {
                     let end = received.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n;
                     let due = Duration::from_secs_f64(end as f64 / rate as f64);
@@ -205,17 +203,13 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
             *last.lock().unwrap() = Instant::now();
             Ok(())
         },
-        |active| {
-            peak = peak.max(active);
+        |_| {
             if let Some(out) = &output {
                 let counts = out.snapshot();
                 let total = counts.iter().sum();
-                let target = tuner.measure(start.elapsed(), total);
                 saved.flush_if_due(out, &counts, total)?;
-                Ok(target)
-            } else {
-                Ok(limit)
             }
+            Ok(())
         },
     )?;
     let path = if let Some(out) = output {
@@ -240,7 +234,7 @@ fn measure(size: u64, limit: usize, legacy: bool, rate: u64) -> Result<()> {
     let end = Instant::now();
     let tail = end.duration_since(last.into_inner().unwrap());
     println!(
-        "legacy={legacy} size={size} rate={rate} limit={limit} peak={peak} total={:.3}s final={:.3}s",
+        "legacy={legacy} size={size} rate={rate} limit={limit} total={:.3}s final={:.3}s",
         end.duration_since(start).as_secs_f64(),
         tail.as_secs_f64()
     );
