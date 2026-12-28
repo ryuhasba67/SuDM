@@ -1,12 +1,17 @@
 ## Điểm mới
 
-- Xem dung lượng, sửa tên tệp trước khi tải và nhận cập nhật tự động từ GitHub.
-- Hộp thoại mới có lề cân đối. Bấm biểu tượng liên kết để xem hoặc sửa địa chỉ tải.
-- Chế độ Tự động chọn cách tải phù hợp. Bấm dòng thông tin để xem cách xử lý tệp trực tiếp và video trên web.
-- Thông báo Windows cho biết phiên bản mới và các thay đổi chính. Xem ghi chú đầy đủ trong Cài đặt → Cập nhật.
+- Chọn thư mục riêng cho từng tệp, chọn tất cả trong menu tải và cải thiện nhận diện video Facebook, Douyin.
+- Bấm **Lưu vào** trong hộp thoại tải để đổi thư mục. Bấm nút hoàn tác hoặc đổi danh mục để dùng lại nơi lưu theo danh mục.
+- Trên bảng tin Facebook, SuDM tìm liên kết của video đang trỏ. Nếu không xác định được video, hãy mở riêng video rồi thử lại.
+- SuDM nhận link ngắn Douyin. Nếu cần đăng nhập, hãy phát video trong trình duyệt rồi bấm biểu tượng SuDM trên video.
+- **Cài đặt → Tải xuống** mặc định ưu tiên bản không watermark khi tải từ trang TikTok và Douyin. SuDM giữ bản có dấu nếu nguồn chỉ có bản đó. Tệp trực tiếp được giữ nguyên.
+- Menu nổi có ô **Chọn tất cả**. SuDM nhận tối đa 128 yêu cầu chờ xác nhận.
+- Cập nhật màu nhấn, biểu tượng và cách chia phần khi tải tệp HTTP lớn.
 
-## Cài đặt
+## Cập nhật
 
-Giải nén SuDM-Windows-x64.zip vào thư mục có quyền ghi và mở SuDM.exe. Nếu đang dùng phiên bản cũ, thoát hẳn SuDM trước khi thay tệp. Tải lại tiện ích SuDM trong trình duyệt rồi làm mới các tab.
+Từ 0.2.8, SuDM mặc định tải bản mới trong nền và cài khi bạn thoát hẳn ứng dụng. Nếu đang ở khay, chọn **Thoát SuDM**. Bạn cũng có thể chọn **Cài và mở lại SuDM** trong **Cài đặt → Cập nhật**.
 
-Từ 0.2.8, bản portable tự kiểm tra và tải bản ổn định mới, sau đó cài khi bạn thoát hẳn ứng dụng.
+Nếu dùng bản cũ hơn, thoát hẳn SuDM rồi giải nén **SuDM-Windows-x64.zip** vào thư mục có quyền ghi.
+
+Sau khi cập nhật, mở trang quản lý tiện ích của trình duyệt, bấm **Tải lại** trên thẻ SuDM và làm mới các tab đang mở. Nếu tiện ích đã trỏ đến thư mục **extension** cạnh SuDM.exe, bạn không cần cài lại.

@@ -206,6 +206,8 @@ impl Desktop {
                             });
                             ui.end_row();
                         });
+                        ui.separator();
+                        toggle(ui, &mut s.prefer_unmarked, "Ưu tiên video không watermark trên TikTok và Douyin", "Khi tải từ trang, dùng bản có dấu nếu không có bản khác.", c);
                     });
                     ui.add_space(8.);
                     heading(ui, "monitor", "Hiển thị", c);

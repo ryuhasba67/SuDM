@@ -74,6 +74,7 @@ impl Preview {
             let input = input.clone();
             let cancel = self.cancel.clone();
             let (ipv4, quality, media) = (s.ipv4, s.quality, self.info.media);
+            let prefer_unmarked = s.prefer_unmarked;
             std::thread::spawn(move || {
                 if !media {
                     match direct::inspect(&input, ipv4) {
@@ -86,7 +87,8 @@ impl Preview {
                     }
                 }
                 if !cancel.load(Ordering::Relaxed)
-                    && let Ok(info) = media::inspect(&input.url, ipv4, quality, &cancel)
+                    && let Ok(info) =
+                        media::inspect(&input.url, ipv4, quality, prefer_unmarked, &cancel)
                 {
                     let _ = tx.send(info);
                 }

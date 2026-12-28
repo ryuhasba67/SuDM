@@ -54,6 +54,8 @@ pub struct Job {
     pub ipv4: bool,
     pub media: bool,
     pub quality: u32,
+    #[serde(default)]
+    pub prefer_unmarked: bool,
     pub status: Status,
     pub total: u64,
     pub bytes: u64,
@@ -114,6 +116,8 @@ pub struct Settings {
     pub lanes: usize,
     pub parallel: usize,
     pub quality: u32,
+    #[serde(default = "enabled")]
+    pub prefer_unmarked: bool,
     pub light: bool,
     #[serde(default = "category::defaults")]
     pub categories: Vec<Category>,
@@ -200,6 +204,8 @@ pub struct Input {
     #[serde(skip)]
     pub custom_name: Option<String>,
     #[serde(skip)]
+    pub custom_folder: Option<PathBuf>,
+    #[serde(skip)]
     pub media_hint: Option<bool>,
     #[serde(skip)]
     pub lane_limit: Option<usize>,
@@ -270,13 +276,18 @@ pub fn parse_url(s: &str) -> Result<Url> {
     url.set_fragment(None);
     Ok(url)
 }
-pub fn is_media(url: &Url) -> bool {
+pub fn on_domain(url: &Url, domain: &str) -> bool {
     let host = url.host_str().unwrap_or("");
+    host == domain || host.strip_suffix(domain).is_some_and(|s| s.ends_with('.'))
+}
+pub fn is_media(url: &Url) -> bool {
     let path = url.path().to_lowercase();
     [".m3u8", ".mpd"].iter().any(|e| path.ends_with(e))
         || path.contains("/embed/")
         || [
             "tiktok.com",
+            "douyin.com",
+            "iesdouyin.com",
             "youtube.com",
             "youtu.be",
             "facebook.com",
@@ -291,7 +302,7 @@ pub fn is_media(url: &Url) -> bool {
             "twitch.tv",
         ]
         .iter()
-        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+        .any(|d| on_domain(url, d))
 }
 pub fn clean_name(name: &str) -> String {
     let mut s: String = name
@@ -383,6 +394,7 @@ impl Manager {
                     lanes: 8,
                     parallel: 3,
                     quality: 0,
+                    prefer_unmarked: true,
                     light: false,
                     categories: category::defaults(),
                     automatic: true,
@@ -430,7 +442,7 @@ impl Manager {
         self.add_as(input, None)
     }
     pub fn prompt(&mut self, mut input: Input) -> Result<()> {
-        ensure!(!self.closing && self.prompts.len() < 16, "SuDM đang bận");
+        ensure!(!self.closing && self.prompts.len() < 128, "SuDM đang bận");
         let url = parse_url(input.url.trim())?;
         input.url = url.to_string();
         let media = input.media(&url);
@@ -485,8 +497,11 @@ impl Manager {
         }
         // None = use the preference. 0 = root. 1.. = a category selected for this job.
         let s = &self.settings;
+        let base = input.custom_folder.as_ref().unwrap_or(&s.folder);
+        ensure!(base.is_absolute(), "Cần chọn đường dẫn thư mục đầy đủ.");
         let route = (choice.is_none() && s.automatic).then(|| Route {
-            base: s.folder.clone(),
+            base: base.clone(),
+            fixed_folder: input.custom_folder.is_some(),
             rules: s.categories.clone(),
         });
         let (folder, category) = if let Some(route) = &route {
@@ -507,13 +522,14 @@ impl Manager {
                 suggested_name: input.suggested(&url),
                 custom_name: input.custom_name,
                 auto_mode: input.mode == "auto",
-                folder,
+                folder: input.custom_folder.unwrap_or(folder),
                 category,
                 scratch,
                 route,
                 ipv4: s.ipv4,
                 media,
                 quality: self.settings.quality,
+                prefer_unmarked: s.prefer_unmarked,
                 status: Queued,
                 total: 0,
                 bytes: 0,

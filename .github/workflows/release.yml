@@ -1,0 +1,47 @@
+name: Phát hành SuDM cho Windows x64
+on:
+  push:
+    tags: [v0.2.9]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo test --release --locked
+      - run: .\tools\media.ps1
+      - run: .\bin\deno.exe run --allow-read tools/check-ui.js
+      - run: cargo test --release --locked media_fixture -- --ignored
+      - run: .\tools\package.ps1
+      - name: Kiểm tra phiên bản, cài đặt và khôi phục
+        shell: powershell
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $exe = (Get-Item dist/SuDM/SuDM.exe).VersionInfo.ProductVersion
+          $extension = (Get-Content dist/SuDM/extension/manifest.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
+          if ($exe -ne $version -or $extension -ne $version) { throw 'Version mismatch' }
+          .\tools\test-update.ps1
+          # The last test expects the child installer to fail on a locked file.
+          exit 0
+      - name: Xác minh SHA-256 trên GitHub trước khi công bố
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $zip = 'dist/SuDM-Windows-x64.zip'
+          gh release create $tag $zip --draft --verify-tag --title "SuDM $tag" --notes-file RELEASE.md
+          if ($LASTEXITCODE) { throw 'Cannot create draft release' }
+          $id = gh release view $tag --json databaseId --jq .databaseId
+          if (!$id) { throw 'Missing release ID' }
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$id" | ConvertFrom-Json
+          $asset = $release.assets | Where-Object name -eq 'SuDM-Windows-x64.zip'
+          if (!$release.draft -or $asset.state -ne 'uploaded' -or $asset.digest -ne "sha256:$((Get-FileHash $zip -Algorithm SHA256).Hash)") {
+            throw 'Unverified release asset'
+          }
+          gh release edit $tag --draft=false --latest

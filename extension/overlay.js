@@ -21,7 +21,11 @@
       for (const url of [el.currentSrc, el.src, el.dataset?.src, el.dataset?.original]) {
         if (webUrl(url)) return url;
       }
-      if (!isPicture(el)) return el.querySelector("source[src]")?.src;
+      if (!isPicture(el)) {
+        for (const child of el.querySelectorAll("source[src]")) {
+          if (webUrl(child.src)) return child.src;
+        }
+      }
       return;
     }
     return getComputedStyle(el).backgroundImage?.match(/url\(["']?(https?:\/\/[^"']+?)["']?\)/i)?.[1];
@@ -46,7 +50,7 @@
     .bar,section,#status{background:#191919;border:1px solid #624f38;border-radius:10px;box-shadow:0 4px 16px #0006}
     .bar{display:flex;width:max-content;overflow:hidden}
     button{display:flex;align-items:center;justify-content:center;background:none;border:0;padding:0;cursor:pointer}
-    button:hover,.choice:hover,#more[aria-expanded=true]{background:#423525}
+    button:hover,.choice:hover,#all:hover,#more[aria-expanded=true]{background:#423525}
     button:focus-visible,input:focus-visible{outline:2px solid var(--sudm-gold);outline-offset:-2px}
     #go,#more{color:var(--sudm-gold);height:30px;width:33px}
     #go svg,#go path{color:inherit}
@@ -55,8 +59,9 @@
     #more[aria-expanded=true]::before{transform:translateY(1px) rotate(225deg)}
     section,#status{position:absolute;width:264px;max-width:calc(100vw - 8px);padding:5px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;color-scheme:dark}
     #status{padding:9px 12px;width:max-content;max-width:min(264px,100vw - 8px);overflow-wrap:anywhere}
-    .choice{display:flex;align-items:center;border-radius:6px;padding:0 8px;gap:8px}
-    .choice input{margin:0;accent-color:var(--sudm-gold);cursor:pointer;width:15px;height:15px;flex:none}
+    .choice,#all{display:flex;align-items:center;border-radius:6px;padding:0 8px;gap:8px}
+    #all{position:sticky;top:0;background:#282521;cursor:pointer;padding-block:8px}
+    section input{margin:0;accent-color:var(--sudm-gold);cursor:pointer;width:15px;height:15px;flex:none}
     .choice button{flex:1;min-width:0;display:block;text-align:left;padding:7px 0;background:none}
     .choice span,.choice small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
     .choice small{font-size:11px;font-weight:400;color:#bdbdbd}
@@ -223,8 +228,48 @@
     panel.style.maxHeight = Math.min(290, up ? above : below) + "px";
   }
 
+  function playerPage(el, url, site) {
+    const facebook = site === "facebook";
+    const group = el.closest(
+      postSelector + ',[data-pagelet^="FeedUnit"],[data-e2e="feed-active-video"],[data-e2e="feed-video"]',
+    );
+    const article = el.closest(postSelector);
+    // Stop before a sibling player. Feeds often preload the next videos in the same tab.
+    let post;
+    for (let box = el; box && box !== document.body; box = box.parentElement) {
+      if (box.matches('[role="feed"],main,[role="main"]') || box.querySelectorAll("video").length > 1) break;
+      const id = facebook ? box.dataset.videoId : box.dataset.awemeId;
+      if (/^\d+$/.test(id)) {
+        return facebook ? "https://www.facebook.com/watch/?v=" + id : "https://www.douyin.com/video/" + id;
+      }
+      const links = new Set();
+      for (const a of box.matches("a[href]") ? [box] : box.querySelectorAll("a[href]")) {
+        if (a.closest(postSelector) !== article) continue;
+        const target = webUrl(a.href);
+        if (facebook && target?.hostname === "fb.watch" && target.pathname.length > 1) {
+          links.add(target.origin + target.pathname);
+          continue;
+        }
+        if (videoSite(target) !== site) continue;
+        const link = videoLink(target);
+        if (link) links.add(link);
+      }
+      const videos = [...links].filter((s) => !facebook || s.includes("/watch/?v=") || s.includes("://fb.watch/"));
+      if (videos.length) return videos.length === 1 ? videos[0] : undefined;
+      if (links.size === 1) post = [...links][0];
+      if (box === group || box.matches(dialogSelector)) break;
+    }
+    const players = document.querySelectorAll("video");
+    const active = players.length === 1 ||
+      el.closest('[data-e2e="feed-active-video"]') || el.closest(dialogSelector) ||
+      (!facebook && !el.paused && [...players].filter((v) => !v.paused).length === 1);
+    return (active && videoLink(url)) || post;
+  }
   function page(el = current) {
     if (remote && el === current) return remote.page;
+    const url = webUrl(location.href);
+    const site = videoSite(url);
+    if (site && el?.localName === "video") return item(playerPage(el, url, site), "Trang");
     const link = el?.closest("a[href]")?.href;
     if (social(link)) return item(link, "Trang");
     const post = el?.closest(postSelector);
@@ -238,14 +283,35 @@
     if (remote && el === current) return remote.primary;
     const src = source(el);
     if (isPicture(el)) return item(src, "Ảnh");
+    const site = videoSite(webUrl(location.href));
+    if (site === "douyin" && el.localName === "video" && src) {
+      const kind = classify(src);
+      return item(src, kind || "Video", 0, "", kind ? "" : "video/mp4");
+    }
+    if (site === "facebook" && el.localName === "video") return page(el) || item(src, classify(src) || "Video");
     if (el?.localName === "video" && (social(el.closest("a[href]")?.href) ||
       (social(location.href) && document.querySelectorAll("video").length === 1))) {
       return page(el);
     }
     return item(src, classify(src) || (el?.tagName === "AUDIO" ? "Âm thanh" : "Video")) || page(el);
   }
+  async function douyinPlayback(entry) {
+    const id = entry.url.match(/^https:\/\/www\.douyin\.com\/video\/(\d+)$/)?.[1];
+    if (!id || location.origin !== "https://www.douyin.com") return entry;
+    try {
+      const response = await fetch("/aweme/v1/web/aweme/detail/?aweme_id=" + id, {
+        mode: "same-origin", redirect: "error", signal: AbortSignal.timeout(4000),
+      });
+      const { aweme_detail: detail } = await response.json();
+      if (detail?.aweme_id === id) {
+        const src = detail.video.play_addr.url_list.find((s) => webUrl(s)?.protocol === "https:");
+        if (src) return item(src, "Video", 0, "Douyin-" + id + ".mp4", "video/mp4");
+      }
+    } catch { /* SuDM can still try the video page. */ }
+    return entry;
+  }
   async function download(entries) {
-    if (locked || !entries.length || entries.some((entry) => !entry)) return;
+    if (locked || !entries.length) return;
     locked = true;
     closeMenu();
     clearTimeout(hideTimer);
@@ -255,7 +321,13 @@
     let sent = 0, error = "";
     try {
       for (const entry of entries) {
-        const result = await chrome.runtime.sendMessage({ action: "send", entry });
+        if (!entry) {
+          error = "Chưa tìm thấy link riêng. Mở video hoặc chọn nguồn bằng mũi tên.";
+          break;
+        }
+        const source = entry.kind === "Trang" && videoSite(webUrl(entry.url)) === "douyin"
+          ? await douyinPlayback(entry) : entry;
+        const result = await chrome.runtime.sendMessage({ action: "send", entry: source });
         if (!result.ok) {
           error = result.message || "Không thể gửi đến SuDM";
           break;
@@ -327,14 +399,30 @@
   }
   function renderMenu(choices) {
     menu.replaceChildren();
+    if (!choices.length) menu.textContent = "Chưa tìm thấy nguồn. Hãy mở riêng video rồi thử lại.";
     const counts = new Map();
-    const selected = new Set();
+    const checks = [];
+    const selected = () => choices.filter((_, i) => checks[i].checked);
+    let all;
     const batch = document.createElement("button");
     batch.id = "batch";
     batch.type = "button";
     function updateBatch() {
-      batch.disabled = !selected.size;
-      batch.textContent = selected.size ? "Tải " + selected.size + " tệp đã chọn" : "Chọn nhiều tệp";
+      const count = selected().length;
+      all.checked = count === choices.length;
+      all.indeterminate = count > 0 && !all.checked;
+      batch.disabled = !count;
+      batch.textContent = count ? "Tải " + count + " tệp đã chọn" : "Chọn nhiều tệp";
+    }
+    if (choices.length > 1) {
+      const label = make("label", menu, "all");
+      all = make("input", label);
+      all.type = "checkbox";
+      label.append("Chọn tất cả (" + choices.length + ")");
+      all.onchange = () => {
+        for (const check of checks) check.checked = all.checked;
+        updateBatch();
+      };
     }
     for (const { entry, filename, meta } of choices) {
       const number = (counts.get(entry.kind) || 0) + 1;
@@ -347,11 +435,8 @@
         const check = make("input", row);
         check.type = "checkbox";
         check.setAttribute("aria-label", "Chọn " + name);
-        check.onchange = () => {
-          if (check.checked) selected.add(entry);
-          else selected.delete(entry);
-          updateBatch();
-        };
+        checks.push(check);
+        check.onchange = updateBatch;
       }
       const button = make("button", row);
       button.type = "button";
@@ -365,7 +450,7 @@
     if (choices.length > 1) {
       updateBatch();
       batch.onclick = (event) => {
-        if (event.isTrusted) download([...selected]);
+        if (event.isTrusted) download(selected().map(({ entry }) => entry));
       };
       menu.append(batch);
     }

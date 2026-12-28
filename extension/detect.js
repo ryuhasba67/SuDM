@@ -89,10 +89,39 @@ function mediaSize(size) {
   if (!size) return "";
   return size >= 1048576 ? (size / 1048576).toFixed(1) + " MB" : Math.ceil(size / 1024) + " KB";
 }
+function videoSite(u) {
+  if (/(^|\.)facebook\.com$/i.test(u?.hostname)) return "facebook";
+  if (/(^|\.)(?:ies)?douyin\.com$/i.test(u?.hostname)) return "douyin";
+}
+function videoLink(u) {
+  const path = u.pathname;
+  const site = videoSite(u);
+  if (site === "douyin") {
+    const id = u.searchParams.get("modal_id") || u.searchParams.get("aweme_id") ||
+      path.match(/\/video\/(\d+)(?:\/|$)/)?.[1];
+    if (/^\d+$/.test(id)) return "https://www.douyin.com/video/" + id;
+    if (u.hostname === "v.douyin.com" && /^\/[-\w]+\/?$/.test(path)) return u.href;
+  }
+  if (site === "facebook") {
+    const id = path.match(/\/(?:reels?|videos?)(?:\/[^/]+)?\/(\d+)\/?$/)?.[1] ||
+      (/^\/(?:watch(?:\/live)?\/?|(?:video\/)?video\.php)$/.test(path) &&
+        (u.searchParams.get("v") || u.searchParams.get("video_id")));
+    if (/^\d+$/.test(id)) return "https://www.facebook.com/watch/?v=" + id;
+    if (/^\/(?:groups\/[^/]+\/(?:permalink|posts)|[^/]+\/posts)\/(?:pfbid\w+|\d+)\/?$/.test(path)) {
+      return u.origin + path.replace(/\/$/, "");
+    }
+    const story = u.searchParams.get("story_fbid");
+    if (/^\/(?:story|permalink)\.php$/.test(path) && /^(?:pfbid\w+|\d+)$/.test(story)) {
+      const owner = u.searchParams.get("id");
+      return u.origin + path + "?story_fbid=" + story + (/^\d+$/.test(owner) ? "&id=" + owner : "");
+    }
+  }
+}
 function social(url) {
   const u = webUrl(url);
+  if (videoSite(u)) return !!videoLink(u);
   return u &&
-    /(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|vimeo\.com|x\.com)$/i
+    /(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|fb\.watch|vimeo\.com|x\.com)$/i
       .test(u.hostname) &&
     /\/(shorts|videos?|reels?|watch|stories|status|p|live|embed)(\/|$)|youtu\.be|fb\.watch|video\.php/i.test(
       u.href,

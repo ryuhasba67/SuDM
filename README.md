@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.2.8
+# Su Download Manager (SuDM) · 0.2.9
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -9,6 +9,8 @@ Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và và
 3. Chọn **Thêm liên kết** hoặc Ctrl+N, dán URL, sửa tên tệp nếu cần rồi chọn **Bắt đầu tải**. Khi mở từ trình duyệt, bấm biểu tượng liên kết ở góc trên phải để xem hoặc sửa URL.
 4. Bấm tên tệp để xem chi tiết hoặc lỗi. Dùng Ctrl+F để tìm. Icon thư mục mở vị trí tệp. Khi đóng SuDM, các lượt tải dở được tạm dừng. Mở lại và nhấn **Tiếp tục**. Xóa khỏi danh sách sẽ giữ tệp đã hoàn tất và xóa các phần tải dở của mục đó.
 
+Trong **Thêm liên kết** và hộp thoại nhận từ trình duyệt, **Lưu vào** mặc định theo danh mục. Bấm đường dẫn để chọn thư mục riêng cho lượt này. SuDM giữ nơi đã chọn khi nhận tên mới hoặc tiếp tục tải. Bấm mũi tên quay lại cạnh đường dẫn hoặc đổi danh mục để dùng lại thư mục theo danh mục.
+
 ## Tên, dung lượng và chế độ tải
 
 SuDM dò thông tin trong nền khi bạn nhập liên kết hoặc gửi từ tiện ích. Số có dấu **≈** là ước tính. Một số nguồn phát trực tiếp hoặc chia đoạn chỉ cho biết kích thước khi tải. Bạn vẫn có thể bắt đầu khi đang dò. Tên đã sửa được giữ khi tạm dừng và tiếp tục. Với video ghép từ nhiều luồng, SuDM dùng đuôi tệp đúng với định dạng đầu ra. Tệp trùng tên được thêm số thứ tự.
@@ -17,13 +19,15 @@ SuDM dò thông tin trong nền khi bạn nhập liên kết hoặc gửi từ t
 - **Tệp trực tiếp** lưu nguyên bản ảnh, tài liệu, tệp nén hoặc video có địa chỉ tệp riêng. Máy chủ cho phép thì SuDM chia tệp thành nhiều phần để tải song song.
 - **Video trên web** tìm video trong trang phát hoặc danh sách HLS/DASH và ghép hình với tiếng nếu cần. Mặc định lấy chất lượng tốt nhất. Đặt giới hạn tại **Cài đặt → Tải xuống**.
 
+Trong **Cài đặt → Tải xuống → Kết nối và chất lượng**, **Ưu tiên video không watermark trên TikTok và Douyin** mặc định bật cho lượt tải mới từ trang. SuDM ưu tiên bản phát trong giới hạn độ phân giải và vẫn tải bản có dấu nếu chỉ có bản đó. Tùy chọn dựa vào thông tin định dạng của nguồn. Tệp trực tiếp và dấu đã chèn vào hình ảnh được giữ nguyên.
+
 ## Cập nhật SuDM
 
 Từ 0.2.8, **Cài đặt → Cập nhật** cho phép kiểm tra thủ công hoặc tự kiểm tra lúc mở ứng dụng và mỗi 6 giờ. Thông báo Windows hiển thị phiên bản hiện tại, phiên bản mới và thay đổi chính. Mở **Xem ghi chú đầy đủ** để đọc các thay đổi. Mặc định SuDM tải gói trong nền và cài sau khi thoát hẳn. Nếu đang ở khay, chọn **Thoát SuDM** hoặc dùng **Cài và mở lại SuDM** khi hết lượt tải. Sau khi cập nhật, tải lại tiện ích đã giải nén và làm mới tab trình duyệt.
 
 SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
 
-Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Chỉ đẩy commit hoặc tag chưa kích hoạt cập nhật. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.9` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
 
 ## Tiến độ và thông báo
 
@@ -51,7 +55,7 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng và tiện ích 0.2.8** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.2.9** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
 
 1. Giữ SuDM đang chạy. Trong app, chọn **Tiện ích trình duyệt → Mở thư mục extension**.
 2. Mở trang quản lý tiện ích của trình duyệt, chẳng hạn chrome://extensions, edge://extensions hoặc opera://extensions. Bật **Chế độ nhà phát triển**, chọn **Tải tiện ích đã giải nén / Load unpacked**, rồi chọn thư mục **extension** chứa manifest.json. Ghim biểu tượng Su.
@@ -65,7 +69,9 @@ Tiện ích mở cửa sổ tải riêng. Cửa sổ quản lý vẫn giữ tr�
 
 Biểu tượng tải đứng yên ở góc ngoài của ảnh, video hoặc trình phát âm thanh đang trỏ. SuDM ưu tiên phía trên bên phải, sau đó thử phía trên bên trái và các góc ngoài còn lại. Chỉ khi tất cả các góc ngoài đều thiếu chỗ, nút mới nằm trong góc trên bên phải. Với video nhúng, tiện ích có thể đặt nút trên trang chính khi truy cập được cả hai trang.
 
-Bấm biểu tượng tải để gửi riêng mục đang trỏ. Bấm mũi tên nhỏ để xem các nguồn và tên rút gọn. Ảnh được đánh số theo vị trí từ trên xuống, trái sang phải. Nguồn video phát hiện qua mạng được đánh số theo thứ tự phát hiện. Bấm tên để gửi một mục hoặc đánh dấu nhiều ô rồi bấm **Tải … tệp đã chọn**. SuDM mở lần lượt từng yêu cầu để xác nhận. Bấm Esc để đóng danh sách.
+Bấm biểu tượng tải để gửi riêng mục đang trỏ. Bấm mũi tên nhỏ để xem các nguồn và tên rút gọn. Ảnh được đánh số theo vị trí từ trên xuống, trái sang phải. Nguồn video phát hiện qua mạng được đánh số theo thứ tự phát hiện. Bấm tên để gửi một mục hoặc đánh dấu nhiều ô rồi bấm **Tải … tệp đã chọn**. Ô **Chọn tất cả** ở đầu danh sách chọn hoặc bỏ chọn toàn bộ nguồn đang liệt kê, kể cả các bản khác nhau của cùng video. SuDM mở lần lượt từng yêu cầu để xác nhận, tối đa 128 yêu cầu đang chờ. Bấm Esc để đóng danh sách.
+
+Trên bảng tin Facebook, nút tải tìm liên kết video hoặc bài viết quanh trình phát. Khi không xác định được nguồn, hãy mở riêng video hoặc chọn nguồn bằng mũi tên. Với Douyin, có thể dán link ngắn vào app. Nếu nguồn cần phiên đăng nhập, hãy phát video trong trình duyệt rồi bấm nút trên video. Tiện ích ưu tiên địa chỉ đang phát. Nếu trình phát chỉ có địa chỉ blob, khi bấm tải trên www.douyin.com, tiện ích có thể hỏi chính trang đó về nguồn phát theo ID video. SuDM không nhận cookie của trình duyệt.
 
 Nếu thiếu nút nổi, kiểm tra quyền truy cập trang trong trình quản lý tiện ích và bật **Hiện nút tải khi trỏ vào video và ảnh** ở bánh răng SuDM. Tiện ích dùng quyền scripting để gắn lại nút tải cho tab đã mở khi cập nhật và khi bật popup trên tab thiếu mã hiển thị. Ảnh dưới 48 px mỗi chiều, ảnh vẽ trên canvas và ảnh không có URL HTTP/HTTPS trực tiếp có thể không có nút.
 

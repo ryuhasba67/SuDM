@@ -171,6 +171,7 @@ impl Desktop {
                     "Thư mục mặc định".into()
                 }
             });
+        let previous = self.choice;
         let selected = match self.choice {
             None => &default,
             Some(0) => "Không phân loại",
@@ -250,16 +251,31 @@ impl Desktop {
                 ui.label(explanation);
             }
         });
-        let dest = match self.choice {
+        if previous != self.choice {
+            self.custom_folder = None;
+        }
+        let default_folder = match self.choice {
             Some(i) if i > 0 => s.categories.get(i - 1).map(|v| s.folder.join(&v.folder)),
             None => auto.map(|v| s.folder.join(&v.folder)),
             _ => None,
         }
-        .unwrap_or_else(|| s.folder.clone())
-        .display()
-        .to_string();
-        let (a, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
-        ui.painter().rect_filled(a, 7., c.raised);
+        .unwrap_or_else(|| s.folder.clone());
+        let dest = self.custom_folder.as_ref().unwrap_or(&default_folder);
+        let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+        let custom = self.custom_folder.is_some();
+        let mut area = a;
+        if custom {
+            area.max.x -= 36.;
+        }
+        let r = ui
+            .interact(area, ui.id().with("save-folder"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(format!(
+                "{}\nBấm để đổi thư mục cho tệp này",
+                dest.display()
+            ));
+        ui.painter()
+            .rect_filled(a, 7., if r.hovered() { c.tint } else { c.raised });
         mark(
             ui.painter(),
             a.left_center() + vec2(19., 0.),
@@ -276,12 +292,40 @@ impl Desktop {
         );
         clipped(
             ui.painter(),
-            rect(a.left() + 101., a.top(), a.width() - 110., 36.),
-            &dest,
+            rect(a.left() + 101., a.top(), a.width() - 140., 36.),
+            &dest.display().to_string(),
             bold(13.5),
             c.fg,
         );
-        r.on_hover_text(dest);
+        if r.clicked() {
+            let mut picker = rfd::FileDialog::new().set_title("Chọn thư mục lưu tệp");
+            if let Some(dir) = dest.ancestors().find(|p| p.is_dir()) {
+                picker = picker.set_directory(dir);
+            }
+            if let Some(folder) = picker.pick_folder() {
+                self.custom_folder = Some(folder);
+            }
+        }
+        if custom {
+            if tool(
+                ui,
+                rect(a.right() - 34., a.top() + 2., 32., 32.),
+                "rotate-ccw",
+                "Dùng lại thư mục theo danh mục",
+                c,
+            ) {
+                self.custom_folder = None;
+            }
+        } else {
+            mark(
+                ui.painter(),
+                a.right_center() - vec2(18., 0.),
+                "ellipsis",
+                17.,
+                c.sub,
+            );
+        }
+        input.custom_folder = self.custom_folder.clone();
         ui.add_space(4.);
         ui.horizontal(|ui| {
             caption(ui, "network", "Số luồng tối đa", c);

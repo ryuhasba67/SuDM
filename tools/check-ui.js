@@ -26,6 +26,8 @@ expect(
   "Social pages",
 );
 expect(!item("blob:test") && !item("file:///fake"), "Unsafe URL");
+expect(social("https://v.douyin.com/-Example/") && social("https://www.douyin.com/?modal_id=123"), "Douyin links");
+expect(!social("https://www.facebook.com/watch/") && !social("https://notdouyin.com/video/123"), "No feed or lookalike");
 const manifest = JSON.parse(read("extension/manifest.json"));
 for (
   const file of [
@@ -241,8 +243,11 @@ const installOverlay = new Function(
   "MutationObserver",
   "location",
   "clearTimeout",
+  "fetch",
   read("extension/detect.js") + "\n" + read("extension/overlay.js"),
 );
+const pageLocation = new URL("https://www.youtube.com/watch?v=demo");
+let detailId = "123", detailCalls = 0;
 installOverlay(
   overlayApi,
   events,
@@ -267,9 +272,16 @@ installOverlay(
   class {
     observe() {}
   },
-  { href: "https://www.youtube.com/watch?v=demo" },
+  pageLocation,
   (id) => {
     if (id) hideCallback = null;
+  },
+  async (url, opts) => {
+    detailCalls++;
+    expect(url.endsWith("?aweme_id=123") && opts.mode === "same-origin", "Only request current Douyin video");
+    return { json: async () => ({ aweme_detail: {
+      aweme_id: detailId, video: { play_addr: { url_list: ["https://example.org/play.mp4"] } },
+    } }) };
   },
 );
 function hover(x, y = 200) {
@@ -451,11 +463,21 @@ expect(photoRows.length === 2 && photoRows[0].textContent.includes("Ảnh 1 · l
 expect(photoRows[1].textContent.includes("Đang trỏ"), "Highlight hovered photo");
 hover(100);
 expect(!root.querySelector("section").hidden, "Menu stays put over other media");
-for (const row of photoRows) {
-  const box = row.querySelector("input");
-  box.checked = true;
-  box.onchange();
-}
+const all = root.querySelector("#all input"), batch = root.querySelector("#batch");
+expect(!all.checked && !all.indeterminate && batch.disabled, "Start with no selected items");
+const first = photoRows[0].querySelector("input");
+first.checked = true;
+first.onchange();
+expect(all.indeterminate && batch.textContent.includes("1 tệp"), "Partial selection");
+all.checked = true;
+all.onchange();
+expect(!all.indeterminate && photoRows.every((r) => r.querySelector("input").checked), "Select all");
+all.checked = false;
+all.onchange();
+expect(batch.disabled && !first.checked && !all.indeterminate, "Clear all");
+all.checked = true;
+all.onchange();
+expect(batch.textContent.includes("2 tệp"), "Count selected files");
 root.querySelector("#batch").onclick({ isTrusted: true });
 await new Promise((resolve) => setTimeout(resolve, 0));
 expect(sentItems.slice(-2).map((e) => e.name).join(",") === "left.jpg,right.jpg", "Batch only selected photos");
@@ -570,4 +592,51 @@ doc.elementsFromPoint = tileStack;
 hover(705, 310);
 root.querySelector("#go").onclick({ isTrusted: true });
 expect(sent.url === neighbor.src, "A clipped photo cannot steal the neighboring tile's hover");
+await Promise.resolve();
+hideCallback();
+
+// Reuse the same player as a feed scrolls between posts.
+pageLocation.href = "https://www.facebook.com/";
+const post = doc.createElement("article"), link = doc.createElement("a"), duplicate = doc.createElement("a");
+post.append(clip, link, duplicate);
+doc.body.append(post);
+clip.src = "blob:https://www.facebook.com/example";
+doc.elementsFromPoint = () => [clip, post, doc.body];
+observed([{ target: clip, isIntersecting: true }]);
+async function clickVideo() {
+  sent = null;
+  listeners.pointermove({ isTrusted: true, clientX: 110, clientY: 120, composedPath: () => [clip, post] });
+  raf();
+  root.querySelector("#go").onclick({ isTrusted: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  hideCallback();
+  return sent;
+}
+link.href = "https://www.facebook.com/demo/videos/123/?foo=a";
+duplicate.href = "https://www.facebook.com/watch/?v=123&foo=b";
+expect((await clickVideo()).url === "https://www.facebook.com/watch/?v=123", "Same clip, different post links");
+duplicate.href = "https://www.facebook.com/reel/456/";
+expect(!await clickVideo(), "Ambiguous links never send the feed");
+link.remove();
+expect((await clickVideo()).url.endsWith("?v=456"), "Second Facebook post has its own URL");
+duplicate.remove();
+expect(!await clickVideo(), "Do not submit a Facebook home page for blob players");
+link.href = "https://www.facebook.com/demo/posts/pfbidAB12?tracking=1";
+post.append(link);
+expect((await clickVideo()).url === "https://www.facebook.com/demo/posts/pfbidAB12", "Post permalink");
+link.remove();
+post.dataset.videoId = "765";
+expect((await clickVideo()).url.endsWith("?v=765"), "Video ID on player wrapper");
+delete post.dataset.videoId;
+pageLocation.href = "https://www.facebook.com/watch/?v=555";
+expect((await clickVideo()).url.endsWith("?v=555"), "Standalone video");
+pageLocation.href = "https://www.douyin.com/user/abc?modal_id=123";
+clip.src = "https://example.org/video/play";
+const direct = await clickVideo();
+expect(direct.url === clip.src && direct.mode === "direct" && !detailCalls, "Use the playing Douyin source");
+clip.src = "blob:https://www.douyin.com/example";
+expect((await clickVideo()).url === "https://example.org/play.mp4" && detailCalls === 1, "Blob playback URL");
+detailId = "456";
+const fallback = await clickVideo();
+expect(fallback.url === "https://www.douyin.com/video/123" && fallback.mode === "media", "Reject mismatched video");
 console.log("Extension, filenames, download takeover, fallback and hover checks passed");

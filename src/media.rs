@@ -1,4 +1,4 @@
-use crate::manager::{Job, Shared, clean_name, update};
+use crate::manager::{Job, Shared, clean_name, on_domain, update};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::{BufRead, BufReader},
@@ -26,14 +26,85 @@ pub fn ready() -> bool {
         .iter()
         .all(|s| bin().join(s).is_file())
 }
-fn video_format(q: u32) -> String {
-    if q == 0 {
-        "bv*+ba/b".into()
+fn video_format(q: u32, prefer_unmarked: bool) -> String {
+    let limit = if q == 0 {
+        String::new()
     } else {
-        format!("bv*[height<={q}]+ba/b[height<={q}]")
+        format!("[height<={q}]")
+    };
+    let select = |filter: &str| format!("bv*{limit}{filter}+ba/b{limit}{filter}");
+    let standard = select("");
+    if prefer_unmarked {
+        let playback = select("[format_note!*=?watermarked][format_id!^=download]");
+        format!("{playback}/{standard}")
+    } else {
+        standard
     }
 }
-fn command(url: &str, ipv4: bool, quality: u32) -> Result<Command> {
+fn douyin(url: &reqwest::Url) -> bool {
+    on_domain(url, "douyin.com") || on_domain(url, "iesdouyin.com")
+}
+fn douyin_video(url: &reqwest::Url) -> Option<String> {
+    if !douyin(url) {
+        return None;
+    }
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let id = url
+        .query_pairs()
+        .find(|(k, v)| matches!(k.as_ref(), "modal_id" | "aweme_id") && numeric(v))
+        .map(|(_, v)| v.into_owned())
+        .or_else(|| {
+            url.path()
+                .split_once("/video/")?
+                .1
+                .split('/')
+                .next()
+                .filter(|s| numeric(s))
+                .map(str::to_owned)
+        })?;
+    Some(format!("https://www.douyin.com/video/{id}"))
+}
+fn media_url(mut url: reqwest::Url, ipv4: bool) -> Result<String> {
+    if url.host_str() != Some("v.douyin.com") {
+        return Ok(douyin_video(&url).unwrap_or_else(|| url.to_string()));
+    }
+    // Stop at the first video ID, before a redirect to the web player loses it.
+    let mut client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(6));
+    if ipv4 {
+        client = client.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+    }
+    let client = client.build()?;
+    for _ in 0..3 {
+        let response = client
+            .get(url.clone())
+            .send()
+            .map_err(|e| e.without_url())?;
+        let Some(location) = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .filter(|_| response.status().is_redirection())
+        else {
+            break;
+        };
+        url = crate::manager::parse_url(url.join(location)?.as_str())?;
+        if let Some(video) = douyin_video(&url) {
+            return Ok(video);
+        }
+        if url.host_str() != Some("v.douyin.com") {
+            break;
+        }
+    }
+    bail!("Không tìm thấy video từ link ngắn Douyin. Hãy mở video và bấm nút SuDM trên trình phát.")
+}
+fn command(
+    url: &str,
+    ipv4: bool,
+    quality: u32,
+    prefer_unmarked: bool,
+) -> Result<(Command, String)> {
     let bin = bin();
     ensure!(
         bin.join("yt-dlp.exe").is_file(),
@@ -47,7 +118,8 @@ fn command(url: &str, ipv4: bool, quality: u32) -> Result<Command> {
     if url.starts_with("file:") {
         cmd.arg("--enable-file-urls");
     }
-    let _ = url;
+    let url = reqwest::Url::parse(url)?;
+    let prefer_unmarked = prefer_unmarked && (on_domain(&url, "tiktok.com") || douyin(&url));
     cmd.creation_flags(0x08000000).args([
         "--ignore-config",
         "--no-playlist",
@@ -56,7 +128,7 @@ fn command(url: &str, ipv4: bool, quality: u32) -> Result<Command> {
         "--encoding",
         "utf-8",
         "-f",
-        &video_format(quality),
+        &video_format(quality, prefer_unmarked),
     ]);
     if bin.join("ffmpeg.exe").exists() {
         cmd.arg("--ffmpeg-location").arg(&bin);
@@ -65,15 +137,17 @@ fn command(url: &str, ipv4: bool, quality: u32) -> Result<Command> {
         cmd.arg("--js-runtimes")
             .arg(format!("deno:{}", bin.join("deno.exe").display()));
     }
-    Ok(cmd)
+    Ok((cmd, media_url(url, ipv4)?))
 }
 pub fn inspect(
     url: &str,
     ipv4: bool,
     quality: u32,
+    prefer_unmarked: bool,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<crate::preview::Info> {
-    let mut child = command(url, ipv4, quality)?
+    let (mut cmd, url) = command(url, ipv4, quality, prefer_unmarked)?;
+    let mut child = cmd
         .args([
             "--simulate",
             "--no-cache-dir",
@@ -86,7 +160,7 @@ pub fn inspect(
             "--print",
             "%(.{title,ext,filesize,filesize_approx,height})j",
             "--",
-            url,
+            &url,
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -131,6 +205,40 @@ fn video_info(line: &str) -> Result<crate::preview::Info> {
     })
 }
 #[test]
+fn douyin_video_links() {
+    for link in [
+        "https://www.iesdouyin.com/share/video/123/?region=VN",
+        "https://www.douyin.com/video/123",
+        "https://www.douyin.com/user/demo?modal_id=123",
+        "https://www.douyin.com/?aweme_id=123",
+    ] {
+        assert_eq!(
+            douyin_video(&reqwest::Url::parse(link).unwrap()).as_deref(),
+            Some("https://www.douyin.com/video/123")
+        );
+    }
+    for link in [
+        "https://www.douyin.com/",
+        "https://notdouyin.com/video/123",
+        "https://www.douyin.com/?modal_id=x",
+    ] {
+        assert_eq!(douyin_video(&reqwest::Url::parse(link).unwrap()), None);
+    }
+}
+#[test]
+fn playback_preference_keeps_quality_limit_and_fallback() {
+    let standard = video_format(720, false);
+    assert_eq!(standard, "bv*[height<=720]+ba/b[height<=720]");
+    let preferred = video_format(720, true);
+    assert!(preferred.ends_with(&standard));
+    assert_eq!(
+        preferred
+            .matches("[height<=720][format_note!*=?watermarked]")
+            .count(),
+        2
+    );
+}
+#[test]
 fn video_metadata_marks_estimates() {
     let meta =
         video_info(r#"{"title":"Đà Nẵng","ext":"mkv","height":1080,"filesize_approx":55000}"#)
@@ -146,7 +254,8 @@ fn video_metadata_marks_estimates() {
     assert_eq!(video_info(r#"{"title":"Live"}"#).unwrap().size, None);
 }
 pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> {
-    let mut cmd = command(&j.url, j.ipv4, j.quality)?;
+    let (mut cmd, url) = command(&j.url, j.ipv4, j.quality, j.prefer_unmarked)?;
+    j.check()?;
     cmd.current_dir(j.work())
         .arg("--no-simulate")
         .args(["--newline", "--progress", "--windows-filenames"])
@@ -160,7 +269,7 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         .args(["--print", "before_dl:TITLE|%(ext)s|%(title)j", "--print", "after_move:FILE|%(filepath)j"]);
     let mut child = cmd
         .arg("--")
-        .arg(&j.url)
+        .arg(&url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -230,6 +339,12 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
     let (title, file) = reader.join().unwrap_or_default();
     let err = errors.join().unwrap_or_default();
     if !status.success() {
+        if url.starts_with("https://www.douyin.com/video/") && err.to_lowercase().contains("cookie")
+        {
+            bail!(
+                "Douyin yêu cầu phiên trình duyệt. Hãy phát video và bấm nút SuDM trên video để tải từ nguồn phát."
+            );
+        }
         let detail = err
             .split_whitespace()
             .filter(|s| !s.contains("://"))

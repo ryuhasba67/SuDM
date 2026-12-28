@@ -283,6 +283,7 @@ pub struct Desktop {
     mode: usize,
     lane_limit: usize,
     choice: Option<usize>,
+    custom_folder: Option<PathBuf>,
     expanded: bool,
     draft: Option<Settings>,
     page: usize,
@@ -349,6 +350,7 @@ impl Desktop {
             mode: 0,
             lane_limit: 8,
             choice: None,
+            custom_folder: None,
             expanded: false,
             draft: None,
             page: 0,
@@ -391,6 +393,7 @@ impl Desktop {
         self.mode = 0;
         self.lane_limit = self.manager.lock().unwrap().settings.lanes.clamp(1, 16);
         self.choice = None;
+        self.custom_folder = None;
         self.show(Dialog::Add)
     }
     pub fn popup_open(&self) -> bool {

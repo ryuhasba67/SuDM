@@ -128,12 +128,19 @@ impl Category {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Route {
     pub base: PathBuf,
+    #[serde(default)]
+    pub fixed_folder: bool,
     pub rules: Vec<Category>,
 }
 impl Route {
     pub fn resolve(&self, url: &str, name: &str) -> (PathBuf, String) {
         if let Some(rule) = self.rules.iter().find(|rule| rule.matches(url, name)) {
-            (self.base.join(&rule.folder), rule.name.clone())
+            let folder = if self.fixed_folder {
+                self.base.clone()
+            } else {
+                self.base.join(&rule.folder)
+            };
+            (folder, rule.name.clone())
         } else {
             (self.base.clone(), String::new())
         }

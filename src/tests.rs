@@ -41,6 +41,8 @@ fn modes_and_paths() {
         "https://youtu.be/123",
         "https://www.facebook.com/reel/123",
         "https://vt.tiktok.com/a",
+        "https://v.douyin.com/-Example/",
+        "https://www.douyin.com/user/demo?modal_id=123",
         "https://test.org/foo.M3U8?a=1",
         "https://test.org/a.mpd",
     ] {
@@ -143,6 +145,18 @@ fn native_browser_dialog() -> Result<()> {
     q.prompt(demo)?;
     drop(q);
     native::run(m, true)
+}
+#[test]
+fn gallery_prompts_are_bounded() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    for n in 0..128 {
+        q.prompt(input(&format!("https://example.org/{n}.jpg")))?;
+    }
+    assert!(q.prompt(input("https://example.org/extra.jpg")).is_err());
+    assert_eq!(q.prompts.len(), 128);
+    Ok(())
 }
 #[test]
 fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
@@ -348,6 +362,7 @@ fn category_patterns_and_priority() -> Result<()> {
     rules.insert(0, rule);
     let route = category::Route {
         base: tmp.0.clone(),
+        fixed_folder: false,
         rules,
     };
     assert_eq!(route.resolve(url, "report-01.pdf").0, tmp.0.join("Reports"));
@@ -362,6 +377,7 @@ fn legacy_settings_and_manual_destinations() -> Result<()> {
         "folder": tmp.0, "lanes": 8, "parallel": 3, "quality": 0, "light": false
     }))?)?;
     assert!(q.settings.automatic && q.settings.notify && q.settings.dialog);
+    assert!(q.settings.prefer_unmarked);
     assert_eq!(q.settings.categories.len(), 6);
     q.add_as(input("https://example.org/file.jpg"), Some(0))?;
     assert_eq!(q.pending.as_ref(), Some(&q.jobs[0].id));
@@ -376,6 +392,38 @@ fn legacy_settings_and_manual_destinations() -> Result<()> {
     q.add_as(input("https://example.org/other.jpg"), Some(1))?;
     assert_eq!(q.jobs[0].folder, tmp.0.join("Custom"));
     assert!(q.jobs[0].route.is_none());
+    Ok(())
+}
+#[test]
+fn custom_folder_survives_rename_restart_and_publish() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    let dest = tmp.0.join("Riêng");
+    let mut req: Input = serde_json::from_value(serde_json::json!({
+        "url": "https://example.org/file.jpg", "custom_folder": dest
+    }))?;
+    assert!(req.custom_folder.is_none());
+    req.custom_folder = Some(dest.clone());
+    q.add_as(req.clone(), Some(1))?;
+    assert_eq!(q.jobs[0].folder, dest);
+    assert_eq!(q.jobs[0].category, "Tài liệu");
+    req.url = "https://example.org/download".into();
+    q.add(req)?;
+    q.jobs[0].set_name("server.pdf".into());
+    assert_eq!(q.jobs[0].work().parent(), Some(dest.as_path()));
+    q.save()?;
+    drop(q);
+    let j = tmp.queue().lock().unwrap().jobs[0].clone();
+    assert_eq!(j.folder, dest);
+    assert_eq!(j.category, "Tài liệu");
+    fs::create_dir_all(j.work())?;
+    let file = j.work().join("single");
+    fs::write(&file, b"abc")?;
+    let (name, _, folder, category) = manager::finish(&j, file, "final.zip")?;
+    assert_eq!(folder, dest);
+    assert_eq!(category, "Tệp nén");
+    assert_eq!(fs::read(dest.join(name))?, b"abc");
     Ok(())
 }
 #[test]
@@ -528,7 +576,7 @@ fn media_fixture() -> Result<()> {
         .unwrap()
         .to_string();
     fs::create_dir_all(job.work())?;
-    let meta = media::inspect(&job.url, false, 0, &Default::default())?;
+    let meta = media::inspect(&job.url, false, 0, true, &Default::default())?;
     assert_eq!(meta.name, "sample.mp4");
     let (path, name) = media::download(&m, &job, 8)?;
     assert_eq!(name, "sample.mp4");

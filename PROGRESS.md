@@ -1,5 +1,19 @@
 # Tiến độ Su Download Manager
 
+## 28/12/2026 · Chuẩn bị phát hành v0.2.9
+
+- Đồng bộ phiên bản Cargo, tài nguyên EXE, tiện ích, tài liệu và trang xem trước. Cập nhật RELEASE.md. Thêm quy trình GitHub Actions chỉ chạy khi đẩy tag v0.2.9. Máy Windows chạy kiểm thử, đóng gói bằng tools/package.ps1, kiểm tra cài đặt và khôi phục bằng tools/test-update.ps1. Quy trình kiểm tra SHA-256 của ZIP trên bản nháp trước khi công bố bản ổn định Latest.
+- Đạt `cargo metadata --offline --no-deps --locked --format-version 1`, `cargo fmt --check`, `git diff --cached --check`, `node --check`, kiểm tra giao diện mô phỏng trong Chrome và 6 bài `rustc --edition 2024 -O --test src/direct/transfer.rs -o target/transfer-test && target/transfer-test`. Đã đọc YAML, đối chiếu phiên bản, quyền tiện ích và danh sách tệp của trình cập nhật trong tag v0.2.8.
+- Trên Linux, `cargo test --release --locked --offline` và `cargo build --release --locked --offline` vẫn thiếu anyhow 1.0.105. `git ls-remote` và `git push --dry-run` không phân giải được github.com. Chưa xác nhận trạng thái từ xa, chạy GitHub Actions, tạo gói Windows hay cập nhật đến người dùng.
+
+## 28/12/2026 · Video trên bảng tin, thư mục từng lượt và chọn tất cả
+
+- Nút nổi Facebook ưu tiên ID hoặc liên kết gần video, gộp các URL cùng ID và nhận liên kết bài đăng. Nếu không xác định được video hoặc nguồn trực tiếp, hiện hướng dẫn thay vì gửi URL bảng tin. Trên Douyin, ưu tiên nguồn đang phát. Khi chỉ có blob, thao tác tải có thể hỏi thông tin phát cùng nguồn trên www.douyin.com, đối chiếu ID trước khi gửi. Không đọc hoặc chuyển cookie. App nhận link ngắn v.douyin.com, link chia sẻ, modal_id và aweme_id cho cả xem trước lẫn tải.
+- Cài đặt → Tải xuống thêm ưu tiên bản không watermark trên TikTok và Douyin, bật mặc định cho lượt mới tải từ trang. Lưu lựa chọn cùng tác vụ, dùng cùng giới hạn chất lượng khi dò và khi tải. Vẫn dùng bản có dấu khi không có nguồn khác. Không xử lý lại hình ảnh.
+- Bấm Lưu vào để chọn thư mục cho một lượt. Đổi danh mục hoặc bấm nút hoàn tác để theo lại danh mục. Thư mục chỉ nhận từ giao diện, giữ qua đổi tên và mở lại hàng đợi. Menu nổi thêm Chọn tất cả, trạng thái chọn một phần và bỏ chọn. Tăng số yêu cầu đang chờ xác nhận từ 16 lên 128, giữ số lượt tải đồng thời theo cài đặt.
+- Đạt `cargo fmt --check`, `git diff --check` và `node --check` cho các tệp JS. Chạy `tools/check-ui.js` trong Chrome với DOMParser thay linkedom, có kiểm tra manifest, mô phỏng API trình duyệt, Facebook và Douyin. Thử thêm menu Shadow DOM 25 ảnh trong Chrome, cuộn 220 px, kiểm tra chọn đủ, chọn một phần và bỏ chọn. Kiểm tra riêng trong target bằng `cargo test --manifest-path target/check-sudm/Cargo.toml --offline` với các đoạn Rust về Route, Job, Input và chọn định dạng, 2 bài đạt. Dùng bộ chọn định dạng của yt-dlp 2024.04.09 với dữ liệu giả, 6 trường hợp đạt gồm giới hạn chất lượng, tách tiếng và chỉ có bản đóng dấu.
+- `cargo test --release --locked --offline` và `cargo build --release --locked --offline` thiếu anyhow 1.0.105. `cargo test --release --locked` không phân giải được index.crates.io. Máy Linux chưa có target Windows và PowerShell. Không mở được link ngắn người dùng gửi để kiểm chứng chuyển hướng thực tế. Chưa thử trên tài khoản thật, cài tiện ích, cửa sổ chọn thư mục Windows, EXE hay gói portable. Bản thử tiện ích riêng trong dist, không đổi số phiên bản phát hành.
+
 ## 28/12/2026 · Màu nhấn và tải HTTP
 
 - Đổi màu nhấn sang `#e6b97a` cho app, popup, nút nổi, huy hiệu và trang xem trước. Chữ trên nền sáng dùng tông đậm để dễ đọc. Cập nhật nguồn `tools/icons.ps1`. Trên Ubuntu đã đổi bảng màu từ các kích thước icon có sẵn, giữ hình dạng và kênh alpha. Đã đối chiếu 7 kích thước ICO, RGBA 64 px và 4 PNG của tiện ích. Chưa chạy lại script PowerShell trên Windows.
