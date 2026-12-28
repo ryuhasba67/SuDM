@@ -1,5 +1,10 @@
 # Tiến độ Su Download Manager
 
+## 28/12/2026 · Kích hoạt lại phát hành v0.2.9
+
+- Xác nhận người dùng đã đẩy main và tag v0.2.9 trong cùng lệnh. GitHub API trả đúng đối tượng tag 74356fe, workflow 471274664 ở trạng thái active, 0 lượt chạy và 0 check suite trên 7dc552e. Latest lúc kiểm tra là v0.2.8. Chưa có log để xác định lý do bỏ lỡ sự kiện.
+- Giữ nguyên tag. Thêm Run workflow trên main và kích hoạt khi commit sửa release.yml trên main có dấu [release v0.2.9]. Mọi cách chạy đều checkout tag v0.2.9 và dùng cùng phiên bản để kiểm tra EXE, tiện ích và đăng bản phát hành. Đã kiểm tra cấu hình bằng PyYAML, đối chiếu tag với Git và chạy git diff --check. Cần xác nhận kết quả thực tế trên GitHub Actions sau khi đẩy thay đổi.
+
 ## 28/12/2026 · Chuẩn bị phát hành v0.2.9
 
 - Đồng bộ phiên bản Cargo, tài nguyên EXE, tiện ích, tài liệu và trang xem trước. Cập nhật RELEASE.md. Thêm quy trình GitHub Actions chỉ chạy khi đẩy tag v0.2.9. Máy Windows chạy kiểm thử, đóng gói bằng tools/package.ps1, kiểm tra cài đặt và khôi phục bằng tools/test-update.ps1. Quy trình kiểm tra SHA-256 của ZIP trên bản nháp trước khi công bố bản ổn định Latest.

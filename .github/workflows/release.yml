@@ -1,17 +1,26 @@
 name: Phát hành SuDM cho Windows x64
 on:
+  workflow_dispatch:
   push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
     tags: [v0.2.9]
+
+concurrency: sudm-v0.2.9
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.head_commit.message, '[release v0.2.9]')
     runs-on: windows-2022
+    env:
+      RELEASE_TAG: v0.2.9
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - run: cargo fmt --check
       - run: cargo test --release --locked
@@ -22,7 +31,7 @@ jobs:
       - name: Kiểm tra phiên bản, cài đặt và khôi phục
         shell: powershell
         run: |
-          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $version = $env:RELEASE_TAG.Substring(1)
           $exe = (Get-Item dist/SuDM/SuDM.exe).VersionInfo.ProductVersion
           $extension = (Get-Content dist/SuDM/extension/manifest.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
           if ($exe -ne $version -or $extension -ne $version) { throw 'Version mismatch' }
@@ -33,7 +42,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
+          $tag = $env:RELEASE_TAG
           $zip = 'dist/SuDM-Windows-x64.zip'
           gh release create $tag $zip --draft --verify-tag --title "SuDM $tag" --notes-file RELEASE.md
           if ($LASTEXITCODE) { throw 'Cannot create draft release' }
