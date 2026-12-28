@@ -27,7 +27,7 @@ Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và e
 
 ## Tiến độ và thông báo
 
-Sau khi thêm tệp, SuDM mở hộp thoại tiến độ. Bấm **Chi tiết luồng** để mở rộng hoặc thu gọn. Mỗi dòng cho biết phần trăm và dung lượng của một luồng HTTP. Rê chuột lên dòng để xem phạm vi byte nếu biết kích thước. Với video do yt-dlp xử lý, SuDM hiển thị số phân đoạn khi nguồn cung cấp dữ liệu. Bấm **Ẩn** để tiếp tục tải trong cửa sổ chính.
+Sau khi thêm tệp, SuDM mở hộp thoại tiến độ. Bấm **Chi tiết luồng** để mở rộng hoặc thu gọn. Mỗi dòng cho biết tiến độ của một phần HTTP. Với tệp lớn hỗ trợ Range, luồng rảnh nhận phần kế tiếp trong hàng đợi. Số phần có thể lớn hơn số luồng. Rê chuột lên dòng để xem phạm vi byte nếu biết kích thước. Với video do yt-dlp xử lý, SuDM hiển thị số phân đoạn khi nguồn cung cấp dữ liệu. Bấm **Ẩn** để tiếp tục tải trong cửa sổ chính.
 
 Sau khi tải xong, chọn **Mở tệp** hoặc **Mở thư mục** trong hộp thoại hoặc thông báo Windows. Giữ SuDM đang chạy để dùng nút trên thông báo. Một số loại tệp cần xác nhận trước khi mở. Có thể tắt riêng hộp thoại hoặc thông báo tại **Cài đặt → Tải xuống**. Windows cần cho phép SuDM hiển thị biểu ngữ thông báo. Khi gửi thông báo, SuDM đăng ký tên và biểu tượng trong `HKCU\Software\Classes\AppUserModelId\SuDM.SuDownloadManager`.
 

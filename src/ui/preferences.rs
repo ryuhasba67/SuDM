@@ -35,7 +35,7 @@ fn toggle(ui: &mut Ui, state: &mut bool, title: &str, desc: &str, c: Palette) {
         c.sub,
     );
     let sw = Rect::from_center_size(a.right_center() - vec2(21., 0.), vec2(40., 22.));
-    p.rect_filled(sw, 12., if *state { c.button } else { c.line });
+    p.rect_filled(sw, 12., if *state { GOLD } else { c.line });
     p.circle_filled(
         sw.center() + vec2(if *state { 9. } else { -9. }, 0.),
         8.,
@@ -172,7 +172,7 @@ impl Desktop {
                         let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::hover());
                         if chip(ui, rect(a.left(), a.top(), 159., 35.), "plus", "Thêm danh mục", false, c).clicked() {
                             self.edit = Category {
-                                color: [236, 188, 88],
+                                color: [230, 185, 122],
                                 ..Default::default()
                             };
                             self.edit_folder.clear();

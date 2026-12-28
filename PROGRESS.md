@@ -1,5 +1,13 @@
 # Tiến độ Su Download Manager
 
+## 28/12/2026 · Màu nhấn và tải HTTP
+
+- Đổi màu nhấn sang `#e6b97a` cho app, popup, nút nổi, huy hiệu và trang xem trước. Chữ trên nền sáng dùng tông đậm để dễ đọc. Cập nhật nguồn `tools/icons.ps1`. Trên Ubuntu đã đổi bảng màu từ các kích thước icon có sẵn, giữ hình dạng và kênh alpha. Đã đối chiếu 7 kích thước ICO, RGBA 64 px và 4 PNG của tiện ích. Chưa chạy lại script PowerShell trên Windows.
+- Với tệp HTTP hỗ trợ Range, giữ giới hạn 1–16 luồng. Khi đủ dung lượng cho ít nhất 2 phần mỗi luồng, mỗi phần từ 16 MiB, chia tối đa 4 phần mỗi luồng. Luồng rảnh nhận phần tiếp theo. Đọc lại kế hoạch cũ nếu kích thước và ETag mạnh hoặc Last-Modified còn khớp. Chỉ xếp phần còn thiếu. Gom các lần đọc nhỏ để ghi tối đa 128 KiB mỗi lần, báo tiến độ khi đầy hoặc sau 100 ms nếu có dữ liệu. Khi ghép dùng lại bộ đệm tối đa 1 MiB.
+- Đạt `cargo fmt --check`, `git diff --check`, `rustc --edition 2024 -O --test src/direct/transfer.rs -o target/transfer-test && target/transfer-test` (6 bài). Thử riêng hàm ghép với thư mục tạm và Job giả, đối chiếu từng byte cho 1, 3 và 64 phần. Đạt `node --check` cho JS và kiểm tra manifest. Chạy các kiểm tra của `tools/check-ui.js` trong Chrome bằng DOMParser thay linkedom, dữ liệu mẫu và API tiện ích mô phỏng. Kiểm tra màu hiển thị thực của nút, biểu tượng và tab trong popup. Chưa cài tiện ích vào hồ sơ thật.
+- `rustc --edition 2024 -O tools/bench-transfer.rs -o target/bench-transfer && target/bench-transfer` mô phỏng phản hồi 64 MiB, 2 luồng, đọc từng 16 KiB. Trung vị 3 lượt với 16 và 64 MiB/s giảm từ 2124 xuống 1047 ms. Hai luồng 64 MiB/s mất 641 và 646 ms. Số lần ghi vào bộ nhớ giảm từ 4096 xuống 512. Đã so sánh từng byte. Không đo mạng, ổ đĩa, TLS hay thời gian ghép trong phép thử này.
+- `cargo test --release --locked --offline` và `cargo build --release --locked --offline` dừng vì thiếu anyhow 1.0.105. Thử trực tuyến không phân giải được index.crates.io. Sandbox từ chối mở socket thử nghiệm tại 127.0.0.1. Máy chỉ có Rust target Linux, chưa thử tải HTTP thật, kiểm tra media, ghép nối, giao diện Windows, build EXE hay đóng gói.
+
 ## 27/12/2026 · SuDM và tiện ích 0.2.8
 
 - Hộp thoại nhận liên kết có ô sửa tên, dung lượng, độ phân giải khi nguồn cung cấp, hai lề 22 px và nút mở địa chỉ. Tên tùy chỉnh được lưu qua lần tạm dừng, lúc đổi tên từ máy chủ và khi hoàn tất. Video dùng phần mở rộng của tệp xuất. Dò thông tin nền bằng HTTP hoặc yt-dlp theo giới hạn chất lượng. Hiển thị dấu ≈ với ước tính. Chế độ tự động giữ gợi ý của tiện ích và chuyển sang dò video khi máy chủ trả trang phát.

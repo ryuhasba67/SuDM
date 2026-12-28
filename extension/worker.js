@@ -179,7 +179,7 @@ chrome.runtime.onInstalled.addListener(() => {
       contexts: ["video", "audio", "image", "link"],
     });
   });
-  chrome.action.setBadgeBackgroundColor({ color: "#8b610e" });
+  chrome.action.setBadgeBackgroundColor({ color: "#e6b97a" });
 });
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== "sudm") return;

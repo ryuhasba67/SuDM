@@ -40,14 +40,15 @@
   };
   const css = make("style", root);
   css.textContent = `
+    .bar,section{--sudm-gold:#e6b97a}
     *{box-sizing:border-box;font:600 12px/1.4 "Segoe UI",sans-serif;color:#f2f2f2}
     [hidden]{display:none!important}
-    .bar,section,#status{background:#191919;border:1px solid #625234;border-radius:10px;box-shadow:0 4px 16px #0006}
+    .bar,section,#status{background:#191919;border:1px solid #624f38;border-radius:10px;box-shadow:0 4px 16px #0006}
     .bar{display:flex;width:max-content;overflow:hidden}
     button{display:flex;align-items:center;justify-content:center;background:none;border:0;padding:0;cursor:pointer}
-    button:hover,.choice:hover,#more[aria-expanded=true]{background:#42351f}
-    button:focus-visible,input:focus-visible{outline:2px solid #ffcf66;outline-offset:-2px}
-    #go,#more{color:#ffcf66;height:30px;width:33px}
+    button:hover,.choice:hover,#more[aria-expanded=true]{background:#423525}
+    button:focus-visible,input:focus-visible{outline:2px solid var(--sudm-gold);outline-offset:-2px}
+    #go,#more{color:var(--sudm-gold);height:30px;width:33px}
     #go svg,#go path{color:inherit}
     #more{width:21px;border-left:1px solid #ffffff24}
     #more::before{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)}
@@ -55,12 +56,12 @@
     section,#status{position:absolute;width:264px;max-width:calc(100vw - 8px);padding:5px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;color-scheme:dark}
     #status{padding:9px 12px;width:max-content;max-width:min(264px,100vw - 8px);overflow-wrap:anywhere}
     .choice{display:flex;align-items:center;border-radius:6px;padding:0 8px;gap:8px}
-    .choice input{margin:0;accent-color:#ffd16a;cursor:pointer;width:15px;height:15px;flex:none}
+    .choice input{margin:0;accent-color:var(--sudm-gold);cursor:pointer;width:15px;height:15px;flex:none}
     .choice button{flex:1;min-width:0;display:block;text-align:left;padding:7px 0;background:none}
     .choice span,.choice small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
     .choice small{font-size:11px;font-weight:400;color:#bdbdbd}
-    .choice[aria-current=true] span{color:#ffcf66}
-    #batch{position:sticky;bottom:0;width:100%;border-radius:6px;padding:8px;background:#ffd16a;color:#201a0c}
+    .choice[aria-current=true] span{color:var(--sudm-gold)}
+    #batch{position:sticky;bottom:0;width:100%;border-radius:6px;padding:8px;background:var(--sudm-gold);color:#201a0c}
     #batch:disabled{background:#303030;color:#aaa;cursor:default}
   `;
   const bar = make("div", root);

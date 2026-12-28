@@ -23,10 +23,10 @@ const page = `<!doctype html>
 <title>SuDM · 0.2.8</title>
 <style>
 body{margin:3vh auto;padding:0 2vw;max-width:1160px;color:#eee;background:#090909;font:16px "Segoe UI",sans-serif}
-h1{font-size:22px} b{color:#ffcb63} p{color:#bcbcbc}
+h1{font-size:22px} b{color:#e6b97a} p{color:#bcbcbc}
 nav{display:flex;gap:8px;flex-wrap:wrap;margin-block:18px}
 a{background:#202020;color:inherit;text-decoration:none;padding:9px 16px;border-radius:10px}
-a:hover,a[aria-current=true]{background:#fac960;color:#121212}
+a:hover,a[aria-current=true]{background:#e6b97a;color:#121212}
 img{border-radius:12px;outline:1px solid #353535;max-width:100%;width:auto;height:auto}
 </style>
 <h1><b>SuDM</b> · Su Download Manager 0.2.8</h1>

@@ -30,6 +30,7 @@ const MENU: [(&str, &str); 13] = [
     ("box", "Khác"),
 ];
 type C = Color32;
+const GOLD: C = C::from_rgb(230, 185, 122);
 #[derive(Clone, Copy)]
 struct Palette {
     bg: C,
@@ -41,7 +42,6 @@ struct Palette {
     sub: C,
     gold: C,
     tint: C,
-    button: C,
     red: C,
     success: C,
 }
@@ -57,9 +57,8 @@ impl Palette {
                 line: gray(224),
                 fg: gray(28),
                 sub: gray(94),
-                gold: C::from_rgb(137, 87, 6),
-                tint: C::from_rgb(255, 241, 203),
-                button: C::from_rgb(244, 191, 75),
+                gold: C::from_rgb(128, 81, 30),
+                tint: C::from_rgb(252, 238, 219),
                 red: C::from_rgb(175, 55, 50),
                 success: C::from_rgb(18, 112, 79),
             }
@@ -72,9 +71,8 @@ impl Palette {
                 line: gray(47),
                 fg: gray(242),
                 sub: gray(166),
-                gold: C::from_rgb(243, 199, 108),
-                tint: C::from_rgb(55, 45, 26),
-                button: C::from_rgb(248, 201, 99),
+                gold: GOLD,
+                tint: C::from_rgb(55, 44, 31),
                 red: C::from_rgb(248, 143, 126),
                 success: C::from_rgb(109, 207, 164),
             }
@@ -146,9 +144,9 @@ fn chip(ui: &Ui, r: Rect, key: &str, title: &str, primary: bool, c: Palette) -> 
     };
     let fill = if primary {
         if hot {
-            C::from_rgb(255, 218, 142)
+            C::from_rgb(240, 204, 156)
         } else {
-            c.button
+            GOLD
         }
     } else if hot {
         c.tint

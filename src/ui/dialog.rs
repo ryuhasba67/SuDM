@@ -382,7 +382,11 @@ impl Desktop {
         let t = if j.media {
             "Chi tiết phân đoạn".into()
         } else {
-            format!("Chi tiết luồng  ·  {}", j.parts.len())
+            format!(
+                "Chi tiết luồng  ·  {} luồng, {} phần",
+                j.lanes,
+                j.parts.len()
+            )
         };
         text(
             ui.painter(),
@@ -430,7 +434,7 @@ impl Desktop {
                             text(
                                 ui.painter(),
                                 a.left_center(),
-                                format!("Luồng {:02}", i + 1),
+                                format!("Phần {:02}", i + 1),
                                 font(12.5),
                                 c.sub,
                             );

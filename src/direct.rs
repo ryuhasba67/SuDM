@@ -1,5 +1,6 @@
+mod transfer;
 use crate::manager::{Job, Shared, clean_name, filename, parse_url, update};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use reqwest::{
     StatusCode,
     blocking::{Client, Response},
@@ -8,11 +9,12 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{Read, Write},
     path::PathBuf,
     thread,
     time::Duration,
 };
+use transfer::{MAX_PARTS, part_count};
 
 fn header<'a>(headers: &'a HeaderMap, key: HeaderName) -> &'a str {
     headers
@@ -217,38 +219,27 @@ impl Plan {
     }
 }
 fn copy_body(
-    mut body: impl Read,
+    body: impl Read,
     mut out: File,
     limit: Option<u64>,
     m: &Shared,
     j: &Job,
     index: usize,
-) -> Result<u64> {
-    let mut buf = vec![0; 128 * 1024];
-    let mut written = 0;
-    loop {
-        j.check()?;
-        let n = body.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        written += n as u64;
-        ensure!(
-            limit.is_none_or(|len| written <= len),
-            "Dữ liệu vượt phạm vi"
-        );
-        out.write_all(&buf[..n])?;
-        update(m, j, |x| {
-            x.bytes += n as u64;
-            x.parts[index].bytes += n as u64;
-        });
-    }
-    ensure!(
-        limit.is_none_or(|len| written == len),
-        "Kết nối đóng trước khi nhận đủ dữ liệu"
-    );
+) -> Result<()> {
+    transfer::copy(
+        body,
+        &mut out,
+        limit,
+        || j.check(),
+        |n| {
+            update(m, j, |x| {
+                x.bytes += n;
+                x.parts[index].bytes += n;
+            });
+        },
+    )?;
     out.sync_data()?;
-    Ok(written)
+    Ok(())
 }
 fn piece(c: &Client, p: &Plan, i: usize, m: &Shared, j: &Job) -> Result<()> {
     let (start, end) = p.bounds(i);
@@ -298,13 +289,16 @@ fn piece(c: &Client, p: &Plan, i: usize, m: &Shared, j: &Job) -> Result<()> {
 fn combine(j: &Job, p: &Plan) -> Result<PathBuf> {
     let path = j.work().join("0");
     let mut out = OpenOptions::new().append(true).open(&path)?;
+    let mut buf = vec![0; p.size.min(1024 * 1024) as usize];
     for i in 1..p.count {
         let mut file = File::open(j.work().join(i.to_string()))?;
         loop {
             j.check()?;
-            if io::copy(&mut (&mut file).take(1024 * 1024), &mut out)? == 0 {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
                 break;
             }
+            out.write_all(&buf[..n])?;
         }
     }
     out.sync_all()?;
@@ -371,24 +365,32 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
     let mut plan = Plan {
         size,
         tag,
-        count: lanes.min(size.div_ceil(512 * 1024) as usize),
+        count: part_count(size, lanes),
     };
     let reuse = old.as_ref().is_some_and(|p| {
-        !plan.tag.is_empty() && p.tag == plan.tag && p.size == size && (1..=16).contains(&p.count)
+        !plan.tag.is_empty()
+            && p.tag == plan.tag
+            && p.size == size
+            && (1..=MAX_PARTS).contains(&p.count)
+            && p.count as u64 <= size
     });
     if reuse {
         plan.count = old.unwrap().count
     } else {
-        for i in 0..16 {
+        // Clear both layouts before writing the new manifest. A fresh download
+        // only needs to check the paths it will actually open.
+        let previous = old.as_ref().map_or(0, |p| p.count.min(MAX_PARTS));
+        for i in 0..plan.count.max(previous) {
             let path = j.work().join(i.to_string());
-            if path.exists() {
+            if path.try_exists()? {
                 fs::remove_file(path)?
             }
         }
         fs::write(&manifest, serde_json::to_vec(&plan)?)?;
     }
     let mut bytes = 0;
-    let mut parts = Vec::new();
+    let mut parts = Vec::with_capacity(plan.count);
+    let mut pending = Vec::new();
     for i in 0..plan.count {
         let (start, end) = plan.bounds(i);
         let mut part = crate::manager::Part {
@@ -397,7 +399,7 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
             bytes: 0,
         };
         let path = j.work().join(i.to_string());
-        if path.exists() {
+        if reuse && path.try_exists()? {
             let actual = path.metadata()?.len();
             let len = actual.min(end - start);
             if actual != len {
@@ -406,34 +408,22 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
             bytes += len;
             part.bytes = len;
         }
+        if part.bytes < part.size {
+            pending.push(i);
+        }
         parts.push(part);
     }
+    let workers = lanes.clamp(1, 16).min(pending.len());
     update(m, j, |x| {
         x.set_name(n.clone());
-        x.lanes = plan.count;
+        x.lanes = workers;
         x.parts = parts;
         x.total = size;
         x.bytes = bytes;
         x.speed = 0
     });
-    thread::scope(|s| -> Result<()> {
-        let tasks: Vec<_> = (0..plan.count)
-            .map(|i| {
-                s.spawn({
-                    let c = &client;
-                    let p = &plan;
-                    move || piece(c, p, i, m, j)
-                })
-            })
-            .collect();
-        for t in tasks {
-            match t.join() {
-                Ok(res) => res.context("Không thể tải một phần tệp")?,
-                Err(_) => bail!("Luồng tải bị dừng"),
-            }
-        }
-        Ok(())
-    })?;
+    transfer::run(workers, pending, |i| piece(&client, &plan, i, m, j))
+        .context("Không thể tải một phần tệp")?;
     Ok((combine(j, &plan)?, n))
 }
 
@@ -455,7 +445,7 @@ mod tests {
     #[test]
     fn boundaries() {
         for size in [1, 13, 999_999, 100000001, u64::MAX] {
-            for count in 1..=16.min(size as usize) {
+            for count in 1..=MAX_PARTS.min(size as usize) {
                 let p = Plan {
                     size,
                     tag: String::new(),

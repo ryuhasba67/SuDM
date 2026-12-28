@@ -460,6 +460,7 @@ fn https_download() -> Result<()> {
                 .set_len(1024)?;
             let prior = j.work().join("1").metadata()?.modified()?;
             let (resumed, _) = direct::download(&m, &j, 4)?;
+            assert_eq!(m.lock().unwrap().jobs[0].lanes, 1);
             assert_eq!(j.work().join("1").metadata()?.modified()?, prior);
             assert_eq!(
                 format!("{:X}", Sha256::digest(fs::read(resumed)?)),
