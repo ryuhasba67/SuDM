@@ -1,5 +1,10 @@
 # Tiến độ Su Download Manager
 
+## 28/12/2026 · Phát hành từ tag v0.2.10
+
+- GitHub nhận main và tag v0.2.10 cùng trỏ tới e30e3af. Lượt 52318389935 qua cargo fmt và cargo test trên Windows, lỗi tại tools/media.ps1. API công khai chỉ báo mã thoát 1, yêu cầu tải log trả HTTP 403. Chưa xác định được tệp hoặc yêu cầu mạng cụ thể.
+- Giữ nguyên tag. Quy trình trên main lấy đúng 9 tệp bin và giấy phép từ ZIP v0.2.9 sau khi đối chiếu SHA-256. Toàn bộ mã ứng dụng, tiện ích, ghi chú và kiểm thử vẫn lấy từ tag v0.2.10. Đã kiểm tra lại định dạng, 34 bài Rust mặc định và tools/check-ui.js trước khi đẩy.
+
 ## 28/12/2026 · SuDM và tiện ích 0.2.10, bản nháp Windows
 
 - Đã pull main và chuyển sang `draft/gold-theme-http-queue` tại 1c162a3. Đã kiểm thử phần tải nhóm, báo lỗi từng mục, HTTP, chuyển giao yêu cầu tải của trình duyệt và nguồn Douyin của nhánh này. Thêm kiểm thử hoàn tác nhóm khi không ghi được hàng đợi. Đồng bộ phiên bản ứng dụng, tiện ích, tài liệu, bản xem trước và cấu hình phát hành. Chưa đẩy, tạo tag hoặc phát hành.

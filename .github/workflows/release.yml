@@ -24,7 +24,26 @@ jobs:
           persist-credentials: false
       - run: cargo fmt --check
       - run: cargo test --release --locked
-      - run: .\tools\media.ps1
+      - name: Lấy bộ công cụ đã xác minh từ SuDM v0.2.9
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'sudm-tools-v0.2.9.zip'
+          $url = 'https://github.com/ryuhasba67/SuDM/releases/download/v0.2.9/SuDM-Windows-x64.zip'
+          curl.exe --fail --silent --show-error --location --retry 4 --retry-all-errors --proto '=https' -o $zip $url
+          if ($LASTEXITCODE) { throw 'Could not download tools archive' }
+          $sha = '1e96c023647c0e76ea848663795017a11684f3b8a865c9530dfe0052f51659c3'
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) { throw 'Unexpected tools archive' }
+          $tools = @('deno.exe','Deno-LICENSE.txt','ffmpeg.exe','ffprobe.exe','FFmpeg-LICENSE.txt',
+                     'gh.exe','gh-LICENSE.txt','yt-dlp.exe','yt-dlp-LICENSE.txt')
+          $bin = New-Item -ItemType Directory -Path bin -Force
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            foreach ($tool in $tools) {
+              $entry = $archive.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq "SuDM/bin/$tool" }
+              if (@($entry).Count -ne 1 -or !$entry.Length) { throw "Invalid entry $tool" }
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $bin.FullName $tool),$false)
+            }
+          } finally { $archive.Dispose() }
       - run: .\bin\deno.exe run --allow-read tools/check-ui.js
       - run: cargo test --release --locked media_fixture -- --ignored
       - run: .\tools\package.ps1
