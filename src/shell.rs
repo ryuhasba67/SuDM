@@ -22,6 +22,78 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const ENTRY: &str = "SuDM";
+
+#[cfg(test)]
+pub fn finish(_: crate::manager::Finish) -> Result<()> {
+    anyhow::bail!("Không thực hiện lệnh nguồn trong bản kiểm thử.")
+}
+
+#[cfg(not(test))]
+pub fn finish(action: crate::manager::Finish) -> Result<()> {
+    use crate::manager::Finish;
+    use std::{
+        io,
+        os::windows::io::{FromRawHandle, OwnedHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::GetLastError,
+        Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME,
+            TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        },
+        System::{
+            Power::SetSuspendState,
+            Shutdown::{EWX_POWEROFF, ExitWindowsEx},
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    };
+    // Save and restore the original privilege state even if Windows refuses the request.
+    unsafe {
+        let mut token = null_mut();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &mut token,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        let _handle = OwnedHandle::from_raw_handle(token);
+        let mut enable = TOKEN_PRIVILEGES::default();
+        enable.PrivilegeCount = 1;
+        let privilege = &mut enable.Privileges[0];
+        if LookupPrivilegeValueW(null(), SE_SHUTDOWN_NAME, &mut privilege.Luid) == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        privilege.Attributes = SE_PRIVILEGE_ENABLED;
+        let mut previous = TOKEN_PRIVILEGES::default();
+        let mut size = 0;
+        if AdjustTokenPrivileges(
+            token,
+            0,
+            &enable,
+            size_of::<TOKEN_PRIVILEGES>() as u32,
+            &mut previous,
+            &mut size,
+        ) == 0
+            || GetLastError() != 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        let ok = match action {
+            Finish::Sleep => SetSuspendState(false, false, false),
+            Finish::Shutdown => ExitWindowsEx(EWX_POWEROFF, 0) != 0,
+        };
+        let error = (!ok).then(io::Error::last_os_error);
+        if AdjustTokenPrivileges(token, 0, &previous, 0, null_mut(), null_mut()) == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        if let Some(error) = error {
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
 fn command() -> Result<String> {
     Ok(format!("\"{}\" --tray", std::env::current_exe()?.display()))
 }

@@ -104,13 +104,8 @@ impl Ranges {
         })
     }
 
-    pub fn open(
-        work: &Path,
-        size: u64,
-        tag: String,
-        lanes: usize,
-        check: impl Fn() -> Result<()>,
-    ) -> Result<Self> {
+    // Never reset a checkpoint while inspecting a replacement URL or a new volume.
+    pub fn saved(work: &Path) -> Result<Option<Self>> {
         let path = work.join("payload.part");
         let state = work.join("ranges.json");
         // Keep the path bound to this file while independent writers open handles.
@@ -120,11 +115,7 @@ impl Ranges {
             .write(true)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
         let matches = |p: &Plan| {
-            !tag.is_empty()
-                && p.tag == tag
-                && p.size == size
-                && (1..=MAX_PARTS).contains(&p.count)
-                && p.count as u64 <= size
+            !p.tag.is_empty() && (1..=MAX_PARTS).contains(&p.count) && p.count as u64 <= p.size
         };
         let read = |path: &Path| -> Result<Option<Vec<u8>>> {
             Ok(if path.try_exists()? {
@@ -146,22 +137,55 @@ impl Ranges {
         {
             let file = options.open(&path)?;
             let meta = file.metadata()?;
-            if meta.len() == size
+            if meta.len() == saved.plan.size
                 && meta.creation_time() == saved.created
                 && saved.identity == crate::manager::file_identity(&file).ok()
             {
-                return Ok(Self {
+                return Ok(Some(Self {
                     plan: saved.plan,
                     path,
                     file,
                     lengths: saved.lengths.into_iter().map(AtomicU64::new).collect(),
-                });
+                }));
             }
         }
+        Ok(None)
+    }
+
+    pub fn open(
+        work: &Path,
+        size: u64,
+        tag: String,
+        lanes: usize,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<Self> {
+        if let Some(saved) = Self::saved(work)?
+            && saved.plan.size == size
+            && saved.plan.tag == tag
+        {
+            return Ok(saved);
+        }
+        let path = work.join("payload.part");
+        let state = work.join("ranges.json");
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
         // Import the numbered pieces from older SuDM versions only for the same resource.
         let legacy = work.join("parts.json");
-        let old = read(&legacy)?.and_then(|data| serde_json::from_slice::<Plan>(&data).ok());
-        let import = old.as_ref().is_some_and(matches);
+        let old = if legacy.try_exists()? {
+            serde_json::from_slice::<Plan>(&fs::read(&legacy)?).ok()
+        } else {
+            None
+        };
+        let import = old.as_ref().is_some_and(|p| {
+            !tag.is_empty()
+                && p.tag == tag
+                && p.size == size
+                && (1..=MAX_PARTS).contains(&p.count)
+                && p.count as u64 <= size
+        });
         let count = if import {
             old.as_ref().unwrap().count
         } else {
@@ -215,6 +239,47 @@ impl Ranges {
             }
         }
         Ok(out)
+    }
+
+    pub fn copy_to(&self, work: &Path, job: &crate::manager::Job) -> Result<()> {
+        let path = work.join("payload.part");
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        if self.plan.count > 1 {
+            sparse(&file, true);
+        }
+        file.set_len(self.plan.size)?;
+        let mut src = File::open(&self.path)?;
+        let mut buf = vec![0; 1024 * 1024];
+        let counts = self.snapshot();
+        for (i, &count) in counts.iter().enumerate() {
+            let start = self.plan.bounds(i).0;
+            src.seek(SeekFrom::Start(start))?;
+            file.seek(SeekFrom::Start(start))?;
+            let mut left = count;
+            while left > 0 {
+                job.check()?;
+                let n = left.min(buf.len() as u64) as usize;
+                src.read_exact(&mut buf[..n])?;
+                file.write_all(&buf[..n])?;
+                left -= n as u64;
+            }
+        }
+        Self {
+            path,
+            file,
+            plan: self.plan.clone(),
+            lengths: counts.iter().copied().map(AtomicU64::new).collect(),
+        }
+        .checkpoint(&counts)?;
+        ensure!(
+            Self::saved(work)?.is_some_and(|s| s.snapshot() == counts && s.plan == self.plan),
+            "Không xác minh được tiến độ trên ổ mới"
+        );
+        Ok(())
     }
 
     pub fn len(&self, i: usize) -> u64 {

@@ -19,6 +19,18 @@ function clearTab(id) {
     await chrome.action.setBadgeText({ tabId: id, text: "" });
   });
 }
+async function excludedTab(id, sites) {
+  if (!sites?.length) return false;
+  const tab = await chrome.tabs.get(id);
+  return sites.includes(siteHost(tab.url));
+}
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  const sites = changes.excludedSites?.newValue;
+  if (area !== "local" || !sites?.length) return;
+  for (const tab of await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] })) {
+    if (sites.includes(siteHost(tab.url))) clearTab(tab.id);
+  }
+});
 chrome.tabs.onRemoved.addListener(clearTab);
 chrome.tabs.onUpdated.addListener((id, update) => {
   if (update.url || update.status === "loading") clearTab(id);
@@ -36,6 +48,8 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   const entry = item(d.url, kind, size, filename, mime);
   if (!entry || entry.url.length > 4096) return;
   change(d.tabId, async () => {
+    const { excludedSites } = await chrome.storage.local.get("excludedSites");
+    if (await excludedTab(d.tabId, excludedSites)) return;
     let entries = await list(d.tabId);
     const prior = entries.find((e) => e.url === entry.url);
     if (prior && (!entry.filename || prior.filename === entry.filename) && prior.size >= entry.size) return;
@@ -56,10 +70,17 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   urls: ["http://*/*", "https://*/*"],
   types: ["media", "xmlhttprequest", "image", "other", "main_frame"],
 }, ["responseHeaders"]);
-async function send(request, token, tabId) {
+function sourcePage(value) {
+  const url = webUrl(value);
+  if (!url) return;
+  url.search = "";
+  url.hash = "";
+  if (url.href.length <= 2048) return url.href;
+}
+async function send(request, token, tabId, probe = false, page) {
   try {
     token = token || (await chrome.storage.local.get("token")).token;
-    if (!token) return { ok: false, message: "Mở tiện ích để ghép nối SuDM" };
+    if (!token) return { ok: false, pairing: true, message: "Sao chép mã từ mục Tiện ích trình duyệt trong SuDM." };
     const headers = { "X-SuDM-Token": token, "X-SuDM-Version": chrome.runtime.getManifest().version };
     const opts = {
       headers,
@@ -69,10 +90,12 @@ async function send(request, token, tabId) {
     };
     if (request) {
       if (tabId != null && request.kind === "Trang" && videoSite(webUrl(request.url)) === "douyin") {
+        const output = request.output;
         const url = videoLink(webUrl(request.url));
         request = url && await chrome.tabs.sendMessage(tabId, { action: "douyinVideo", url }, { frameId: 0 })
           .catch(() => null);
         if (!request || request.kind === "Trang") return { ok: false, message: "Chọn nguồn video trong tab Douyin đang phát" };
+        if (output) request = { ...request, output, mode: "media" };
       }
       const entries = [].concat(request);
       if (!entries.length || entries.length > 128) return { ok: false, message: "Chọn từ 1 đến 128 tệp" };
@@ -84,12 +107,21 @@ async function send(request, token, tabId) {
         url: "", filename: leaf(entry?.filename || entry?.name),
       } : {
         url: entry.url,
+        source_page: probe ? undefined : sourcePage(page),
         mode: entry.mode,
+        output: entry.output,
         filename: entry.filename,
         mime: entry.mime,
         size: entry.mode === "direct" && Number.isSafeInteger(entry.size) && entry.size > 0 ? entry.size : 0,
       });
       opts.body = JSON.stringify(items.length === 1 ? items[0] : items);
+    }
+    if (probe) {
+      opts.signal = AbortSignal.timeout(24000);
+      const response = await fetch(base + "/formats", opts);
+      if (response.status === 400) return { ok: false, message: "Cần SuDM từ 0.2.16 để chọn chất lượng." };
+      if (response.status !== 200) return { ok: false, message: (await response.text()).slice(0, 120) };
+      return { ok: true, ...(await response.json()), source: request };
     }
     opts.signal = AbortSignal.timeout(4500);
     const response = await fetch(base + (request ? "/prompt" : "/status"), opts);
@@ -98,10 +130,11 @@ async function send(request, token, tabId) {
     }
     return {
       ok: request ? response.status === 202 : response.ok,
+      pairing: response.status === 403,
       message: (await response.text()).slice(0, 120),
     };
   } catch {
-    return { ok: false, message: "Hãy mở Su Download Manager trên máy tính" };
+    return { ok: false, offline: true, message: "Hãy mở Su Download Manager trên máy tính rồi thử lại." };
   }
 }
 function browserExport(u, name, mime) {
@@ -113,14 +146,45 @@ function browserExport(u, name, mime) {
     /spreadsheet|ms-excel|officedocument|text\/csv|application\/pdf/i.test(mime);
   return document && !suffix.test(u.pathname.replace(/\/$/, ""));
 }
+// A trusted link click can precede a download with no referrer. Never bypass
+// another URL merely because its download started around the same time.
+const bypass = new Map();
+function linkKey(value) {
+  const url = webUrl(value);
+  if (!url) return;
+  url.hash = "";
+  return url.href;
+}
+function rememberLink(value) {
+  const url = linkKey(value);
+  if (!url) return;
+  const expires = Date.now() + 15000;
+  bypass.set(url, expires);
+  setTimeout(() => {
+    if (bypass.get(url) === expires) bypass.delete(url);
+  }, 15000);
+}
+function automatic(entry, prefs) {
+  const name = entry.name.toLowerCase();
+  const matches = (rules) => suffixes(rules).some((suffix) => name.endsWith("." + suffix));
+  if (matches(prefs.skipTypes)) return false;
+  if (matches(prefs.forceTypes)) return true;
+  return !(entry.size > 0 && entry.size < prefs.minMB * 1048576);
+}
 async function takeOver(download) {
   const url = webUrl(download.finalUrl || download.url)?.href;
   if (
     !url || download.incognito || download.byExtensionId || download.paused ||
     download.state !== "in_progress" || (download.danger && download.danger !== "safe")
   ) return;
-  const { token, intercept } = await chrome.storage.local.get(["token", "intercept"]);
-  if (!token || intercept === false) return;
+  const prefs = await chrome.storage.local.get(["token", "intercept", "minMB", "skipTypes", "forceTypes", "excludedSites"]);
+  const { token, intercept, excludedSites } = prefs;
+  for (const key of [download.url, download.finalUrl].map(linkKey)) {
+    const expires = bypass.get(key);
+    if (bypass.delete(key) && expires > Date.now()) return;
+  }
+  if (!token || intercept === false || [download.referrer, download.url, download.finalUrl]
+    .some((u) => excludedSites?.includes(siteHost(u)))) return;
   const name = leaf(download.filename);
   if ([download.url, download.finalUrl].map(webUrl).some((u) => u && browserExport(u, name, download.mime))) return;
   const entry = item(url, classify(url, download.mime), download.totalBytes, name, download.mime);
@@ -147,7 +211,8 @@ async function takeOver(download) {
       });
     }
   }
-  return (await send(entry, token)).ok;
+  if (!automatic(entry, prefs)) return;
+  return (await send(entry, token, undefined, false, download.referrer)).ok;
 }
 // Hold filename selection while the local app acknowledges the pre-filled dialog.
 // Always release Chrome on missing pairing, offline app or unsupported download.
@@ -163,6 +228,11 @@ chrome.downloads.onDeterminingFilename.addListener((download, suggest) => {
 });
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
+  if (msg.action === "browserLink" && sender.tab) {
+    rememberLink(msg.url);
+    respond(true);
+    return;
+  }
   if (msg.action === "frameHover" || msg.action === "frameLeave") {
     if (!(sender.frameId > 0) || sender.tab?.id == null) return;
     // Only the main document in this tab can host a button outside an embedded player.
@@ -174,10 +244,17 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     list(sender.tab?.id ?? msg.tabId).then(respond);
     return true;
   }
-  if (msg.action === "send" || msg.action === "check") {
+  if (["send", "check", "formats"].includes(msg.action)) {
     (async () => {
       if (msg.action === "check") return send(null, msg.token);
+      const { excludedSites } = await chrome.storage.local.get("excludedSites");
+      if (await excludedTab(sender.tab?.id ?? msg.tabId, excludedSites)) {
+        return { ok: false, message: "SuDM đang tắt trên trang này" };
+      }
       const entries = msg.entries || [msg.entry];
+      if (msg.action === "formats" && (entries.length !== 1 || !webUrl(entries[0]?.url))) {
+        return { ok: false, message: "Chọn một nguồn video hoặc âm thanh" };
+      }
       if (!Array.isArray(entries) || (entries.length === 1 && !entries[0])) return { ok: false, message: "Thiếu nguồn tải" };
       const cache = sender.tab ? await list(sender.tab.id) : [];
       const items = entries.map((entry) => {
@@ -185,7 +262,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         return cached ? { ...entry, filename: entry.filename || cached.filename,
           mime: entry.mime || cached.mime, size: entry.size || cached.size } : entry;
       });
-      return send(items.length === 1 ? items[0] : items, msg.token, sender.tab ? undefined : msg.tabId);
+      return send(items.length === 1 ? items[0] : items, msg.token, sender.tab ? undefined : msg.tabId,
+        msg.action === "formats", sender.tab?.url || msg.sourcePage);
     })().then(respond, () => respond({ ok: false, message: "Không đọc được danh sách nguồn" }));
     return true;
   }
@@ -212,8 +290,10 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== "sudm") return;
+  const { excludedSites } = await chrome.storage.local.get("excludedSites");
+  if (excludedSites?.includes(siteHost(tab.url || info.pageUrl))) return;
   const url = webUrl(info.srcUrl)?.href || info.linkUrl || info.pageUrl;
-  const result = await send(item(url, social(url) || url === info.pageUrl ? "Trang" : classify(url)), null, tab.id);
+  const result = await send(item(url, social(url) || url === info.pageUrl ? "Trang" : classify(url)), null, tab.id, false, info.pageUrl);
   await chrome.action.setBadgeText({ tabId: tab.id, text: result.ok ? "✓" : "!" });
   await chrome.action.setTitle({ tabId: tab.id, title: result.message });
 });

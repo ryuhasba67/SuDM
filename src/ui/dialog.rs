@@ -191,21 +191,23 @@ impl Desktop {
         close
     }
     pub(super) fn connection(&mut self, ui: &mut Ui, c: Palette) {
-        hint(
-            ui,
-            if self.online {
-                "SuDM đang nhận liên kết qua 127.0.0.1:47821."
-            } else {
-                "Không mở được cổng 47821. Hãy kiểm tra cổng trước khi ghép nối."
-            },
-            c,
-        );
+        let ext = self.manager.lock().unwrap().extension_version.clone();
+        let (color, label) = if !self.online {
+            (
+                c.red,
+                "Không mở được cổng 47821. Hãy kiểm tra trước khi ghép nối.",
+            )
+        } else if ext.as_deref() == Some(crate::update::VERSION) {
+            (c.success, "Đã nhận yêu cầu từ tiện ích cùng phiên bản")
+        } else {
+            (c.gold, "Sẵn sàng nhận liên kết từ trình duyệt")
+        };
+        ui.colored_label(color, label);
         ui.add_space(7.);
         ui.label("1. Bật chế độ nhà phát triển trong trang quản lý tiện ích, chọn Tải tiện ích đã giải nén rồi chọn thư mục extension.");
         if let Ok(exe) = std::env::current_exe() {
             let path = exe.with_file_name("extension");
             let version = crate::update::VERSION;
-            let ext = self.manager.lock().unwrap().extension_version.clone();
             if let Some(ext) = ext
                 && ext != version
             {
@@ -234,11 +236,19 @@ impl Desktop {
         }
         ui.add_space(8.);
         ui.label("2. Ghim SuDM trên trình duyệt rồi dán mã ghép nối này vào tiện ích.");
-        let token = self.manager.lock().unwrap().token.clone();
         ui.horizontal(|ui| {
-            ui.monospace(&token);
             if ui.button("Sao chép mã").clicked() {
-                ui.ctx().copy_text(token);
+                ui.ctx()
+                    .copy_text(self.manager.lock().unwrap().token.clone());
+                self.copied_code = Some(std::time::Instant::now());
+            }
+            if self
+                .copied_code
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(4))
+            {
+                ui.colored_label(c.success, "Đã sao chép mã");
+            } else {
+                hint(ui, "Mã ghép nối được ẩn. Không chia sẻ mã này.", c);
             }
         });
         ui.add_space(8.);
@@ -249,6 +259,7 @@ impl Desktop {
         );
         ui.add_space(8.);
         if ui.button("Đổi mã và ngắt các ghép nối cũ").clicked() {
+            self.copied_code = None;
             self.act("rotate", "")
         }
     }
@@ -342,21 +353,28 @@ impl Desktop {
             ctx.request_repaint();
         }
     }
-    pub(super) fn dialog(
-        &mut self,
-        ctx: &Context,
-        dlg: Dialog,
-        c: Palette,
-        s: &Settings,
-        jobs: &[Job],
-    ) {
+    pub(super) fn dialog(&mut self, ctx: &Context, dlg: Dialog, c: Palette, s: &Settings) {
+        let selected = match &dlg {
+            Dialog::Detail(id) | Dialog::Remove(id, _) if !id.is_empty() => self
+                .manager
+                .lock()
+                .unwrap()
+                .jobs
+                .iter()
+                .find(|j| &j.id == id)
+                .cloned(),
+            _ => None,
+        };
         let (ic, title) = match &dlg {
             Dialog::Add if !self.browser.is_empty() => ("download", "Tải xuống từ trình duyệt"),
             Dialog::Add => ("plus", "Thêm liên kết"),
+            Dialog::Bulk => ("layers", "Thêm nhiều liên kết"),
+            Dialog::Bandwidth => ("gauge", "Giới hạn tốc độ chung"),
+            Dialog::Schedule => ("clock-3", "Lịch tải và thao tác sau khi tải"),
             Dialog::BatchResult(..) => ("layers", "Kết quả thêm tệp"),
-            Dialog::Detail(id) => (
+            Dialog::Detail(_) => (
                 "download",
-                if jobs.iter().any(|j| j.id == *id && j.status == Done) {
+                if selected.as_ref().is_some_and(|j| j.status == Done) {
                     "Tải xuống hoàn tất"
                 } else {
                     "Chi tiết lượt tải"
@@ -414,9 +432,52 @@ impl Desktop {
                     .show(ui, |ui| {
                         ui.set_width(if matches!(dlg, Dialog::Add) { 524. } else { 510. });
                         match dlg {
+                            Dialog::Bulk => {
+                                let inputs = self.bulk.form(ui, &self.manager, &mut self.options, c);
+                                let scheduled = s.wait_until().map(|h| format!("Tải lúc {}",crate::manager::Daily::time(h)));
+                                let label = if self.bulk.hold { "Xếp hàng" } else { scheduled.as_deref().unwrap_or("Bắt đầu tải") };
+                                let (cancel, yes) = bottom(ui, label, "layers", c);
+                                close |= cancel;
+                                if yes {
+                                    let result = inputs.and_then(|items| {
+                                        let count = items.len();
+                                        let errors = self.manager.lock().unwrap().add_batch(items,None)?;
+                                        if !errors.is_empty() {
+                                            next = Some(Dialog::BatchResult(count,errors));
+                                        }
+                                        Ok(())
+                                    });
+                                    if self.result(result) {
+                                        self.filter = 0;
+                                        self.query.clear();
+                                        close = true;
+                                    }
+                                }
+                            }
+                            Dialog::Schedule => {
+                                self.schedule.form(ui, c);
+                                let (cancel, yes) = bottom(ui, "Áp dụng", "check", c);
+                                close |= cancel;
+                                if yes {
+                                    let result = self.schedule.apply(&self.manager);
+                                    close |= self.result(result);
+                                }
+                            }
+                            Dialog::Bandwidth => {
+                                bulk::global(ui, &mut self.cap, c);
+                                let (cancel, yes) = bottom(ui, "Áp dụng", "gauge", c);
+                                close |= cancel;
+                                if yes {
+                                    let mut settings = s.clone();
+                                    settings.limit_kib = self.cap;
+                                    let result = self.manager.lock().unwrap().configure(settings);
+                                    close |= self.result(result);
+                                }
+                            }
                             Dialog::Add => {
                                 let (inputs, enter) = self.download_form(ui, s, c);
-                                let (cancel, yes) = bottom(ui, "Bắt đầu tải", "download", c);
+                                let scheduled = s.wait_until().map(|h| format!("Tải lúc {}",crate::manager::Daily::time(h)));
+                                let (cancel, yes) = bottom(ui, scheduled.as_deref().unwrap_or("Bắt đầu tải"), if scheduled.is_some() {"clock-3"} else {"download"}, c);
                                 close |= cancel;
                                 if yes || enter {
                                     let result = {
@@ -447,8 +508,8 @@ impl Desktop {
                             }
                             Dialog::Connect => self.connection(ui, c),
                             Dialog::Update => close |= self.update_dialog(ui, c),
-                            Dialog::Detail(ref id) => {
-                                if let Some(j) = jobs.iter().find(|j| &j.id == id) {
+                            Dialog::Detail(_) => {
+                                if let Some(j) = &selected {
                                     close |= self.detail(ui, j, c)
                                 } else {
                                     close = true
@@ -481,7 +542,7 @@ impl Desktop {
                             Dialog::Remove(ref id, mut delete_file) => {
                                 if id.is_empty() {
                                     ui.label("Gỡ tất cả lượt tải đã hoàn tất? Các tệp trên ổ đĩa vẫn được giữ.");
-                                } else if let Some(j) = jobs.iter().find(|j| &j.id == id) {
+                                } else if let Some(j) = &selected {
                                     ui.add(Label::new(RichText::new(&j.name).font(bold(16.))).wrap());
                                     hint(ui, &j.folder.display().to_string(), c);
                                     if j.status == Done {
@@ -542,6 +603,9 @@ impl Desktop {
                 self.manager.lock().unwrap().updates.restart = false;
             }
             self.browser.clear();
+            self.bulk = Default::default();
+            self.options = Default::default();
+            self.replacement = None;
             self.preview = Default::default();
             self.modal = next;
             self.message.clear();
@@ -551,12 +615,130 @@ impl Desktop {
             ctx.request_discard("Recenter resized dialog");
         }
     }
+    fn recovery(&mut self, ui: &mut Ui, j: &Job, c: Palette) {
+        if let Some(time) = j.retry_at {
+            let seconds = time
+                .saturating_duration_since(std::time::Instant::now())
+                .as_secs()
+                + 1;
+            ui.colored_label(
+                c.gold,
+                format!(
+                    "Kết nối bị gián đoạn · Thử lại lần {}/6 sau {seconds} giây",
+                    j.retries
+                ),
+            );
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        if !j.media {
+            hint(
+                ui,
+                match j.resumable {
+                    Some(true) => "Có thể tải tiếp nếu máy chủ xác nhận tệp chưa thay đổi.",
+                    Some(false) => {
+                        "Nguồn không hỗ trợ tải tiếp an toàn. Khi tiếp tục sẽ tải lại từ đầu."
+                    }
+                    None => "Chưa xác định được khả năng tải tiếp.",
+                },
+                c,
+            );
+        }
+        if !matches!(j.status, Paused | Error) {
+            return;
+        }
+        let mut focus_link = false;
+        ui.horizontal_wrapped(|ui| {
+            let source = if j.source_page.is_some() || j.media {
+                "Mở trang nguồn"
+            } else {
+                "Mở trang chủ"
+            };
+            if ui.button(source).clicked() {
+                self.result(notice::source(j));
+            }
+            if !j.media && ui.button("Thay liên kết").clicked() {
+                self.replacement = Some((j.id.clone(), String::new()));
+                focus_link = true;
+            }
+            if ui
+                .button("Đổi nơi lưu")
+                .on_hover_text(
+                    "Chọn thư mục mới rồi tiếp tục tải. Chuyển cả các phần HTTP đã xác minh.",
+                )
+                .clicked()
+                && let Some(folder) = rfd::FileDialog::new()
+                    .set_title("Chọn nơi lưu mới và tiếp tục tải")
+                    .pick_folder()
+            {
+                let result = self
+                    .manager
+                    .lock()
+                    .unwrap()
+                    .recover(&j.id, None, Some(folder));
+                if self.result(result) {
+                    self.replacement = None;
+                    self.message.clear();
+                }
+            }
+        });
+        if let Some((id, url)) = &mut self.replacement
+            && id == &j.id
+            && !j.media
+        {
+            let field = ui.add(
+                TextEdit::singleline(url)
+                    .id_salt(("replacement", &j.id))
+                    .password(true)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Dán liên kết HTTP/HTTPS mới của cùng tệp"),
+            );
+            if focus_link {
+                field.request_focus();
+            }
+            hint(
+                ui,
+                "Nếu không xác minh được tệp, SuDM giữ nguyên phần tải dở.",
+                c,
+            );
+            let mut cancel = false;
+            let mut submit = false;
+            ui.horizontal(|ui| {
+                submit = ui.button("Kiểm tra và tiếp tục").clicked();
+                cancel = ui.button("Hủy thay đổi").clicked();
+            });
+            if submit {
+                let result = self.manager.lock().unwrap().recover(&j.id, Some(url), None);
+                cancel = self.result(result);
+            }
+            if cancel {
+                self.replacement = None;
+                self.message.clear();
+            }
+        }
+    }
     fn detail(&mut self, ui: &mut Ui, j: &Job, c: Palette) -> bool {
         let done = j.status == Done;
         ui.label(RichText::new(&j.name).font(bold(17.)));
         hint(ui, &j.folder.display().to_string(), c);
         if !j.error.is_empty() {
             ui.colored_label(c.red, &j.error);
+        }
+        if !done {
+            let waiting = self.manager.lock().unwrap().settings.wait_until();
+            if j.status == Queued
+                && let Some(hour) = waiting
+            {
+                ui.colored_label(
+                    c.gold,
+                    format!(
+                        "Chờ đến {} theo lịch tải.",
+                        crate::manager::Daily::time(hour)
+                    ),
+                );
+            } else {
+                self.recovery(ui, j, c);
+            }
+            self.tuning(ui, j, c);
         }
         ui.add_space(6.);
         card(ui, c, |ui| {
@@ -566,6 +748,9 @@ impl Desktop {
                 a.left_center(),
                 match j.status {
                     Pausing => "Đang tạm dừng",
+                    Running if j.relocate.is_some() => "Đang đổi nơi lưu",
+                    Running if j.replacement.is_some() => "Đang xác minh liên kết mới",
+                    Queued if j.retry_at.is_some() => "Chờ kết nối lại",
                     Running if j.total == j.bytes && j.total > 0 => "Đang hoàn thiện",
                     _ => MENU[status(j)].1,
                 },
@@ -588,7 +773,7 @@ impl Desktop {
             let mut stats = vec![
                 ("Đã tải", bytes(j.bytes)),
                 (
-                    "Kích thước",
+                    "Dung lượng",
                     if j.total > 0 {
                         bytes(j.total)
                     } else {
@@ -607,16 +792,7 @@ impl Desktop {
                     ),
                 ]);
             } else {
-                let eta = if j.speed > 0 {
-                    let secs = j.total.saturating_sub(j.bytes).div_ceil(j.speed);
-                    if j.total > 0 {
-                        clock_duration(secs)
-                    } else {
-                        "—".into()
-                    }
-                } else {
-                    "—".into()
-                };
+                let eta = remaining_time(j).unwrap_or_else(|| "—".into());
                 stats.extend([
                     ("Tốc độ", format!("{}/s", bytes(j.speed))),
                     ("Còn lại", eta),
@@ -775,6 +951,9 @@ impl Desktop {
             self.result(notice::open(j, false));
         }
         let busy = matches!(j.status, Running | Queued | Pausing);
+        if !busy && !done && self.replacement.as_ref().is_some_and(|(id, _)| id == &j.id) {
+            return hide;
+        }
         let (icon, label) = if done {
             ("arrow-up", "Mở tệp")
         } else if busy {

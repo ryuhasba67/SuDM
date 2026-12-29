@@ -13,6 +13,7 @@ mod native;
 mod notice;
 mod preview;
 mod shell;
+mod space;
 mod ui;
 mod update;
 
@@ -53,7 +54,7 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
     let prompt = req.url() == "/prompt";
     let limit = if prompt { 128 * 20000 } else { 20000 };
     if req.method() != &Method::Post
-        || !matches!(req.url(), "/add" | "/prompt")
+        || !matches!(req.url(), "/add" | "/prompt" | "/formats")
         || req.body_length().is_none_or(|s| s > limit)
     {
         return (400, "Yêu cầu không hợp lệ".into());
@@ -67,6 +68,19 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
         || body.len() > limit
     {
         return (400, "Dữ liệu không hợp lệ".into());
+    }
+    if req.url() == "/formats" {
+        let Ok(input) = serde_json::from_str::<Input>(&body) else {
+            return (400, "Thiếu liên kết".into());
+        };
+        let ipv4 = m.lock().unwrap().settings.ipv4;
+        return match media::formats(&input.url, ipv4) {
+            Ok(list) => (200, list),
+            Err(_) => (
+                422,
+                "Chưa dò được chất lượng. Bạn vẫn có thể dùng nút tải thường.".into(),
+            ),
+        };
     }
     if prompt {
         let items = if body.trim_start().starts_with('[') {

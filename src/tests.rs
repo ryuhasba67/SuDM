@@ -3,6 +3,58 @@ use crate::manager::{clean_name, is_media, parse_url};
 use std::path::PathBuf;
 use uuid::Uuid;
 struct Sandbox(PathBuf);
+mod timing;
+
+#[test]
+#[ignore = "egui only, 5000 generated records, no native drawing"]
+fn history_frame_time() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    {
+        let mut q = m.lock().unwrap();
+        q.settings.dialog = false;
+        q.add(input("https://example.org/test.zip"))?;
+        let template = q.jobs.pop().unwrap();
+        for i in 0..5000 {
+            let mut j = template.clone();
+            j.id = Uuid::new_v4().to_string();
+            j.name = format!("Tài liệu thử nghiệm {i:04}.zip");
+            j.url = format!("https://example.org/test-{i}.zip");
+            j.status = Status::Done;
+            j.parts = vec![crate::manager::Part::default(); 16];
+            q.jobs.push(j);
+        }
+    }
+    let ctx = egui::Context::default();
+    let mut app = ui::Desktop::new(&ctx, m, true);
+    let mut samples = Vec::new();
+    for i in 0..45 {
+        let start = std::time::Instant::now();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1160., 740.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame(ui),
+        );
+        let elapsed = start.elapsed();
+        assert!(!output.shapes.is_empty());
+        if i >= 5 {
+            samples.push(elapsed);
+        }
+    }
+    samples.sort();
+    println!(
+        "{} egui 5000 rows, n=40, median={:?} p95={:?}",
+        crate::update::VERSION,
+        (samples[19] + samples[20]) / 2,
+        samples[37]
+    );
+    Ok(())
+}
 impl Sandbox {
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!("sudm-test-{}", Uuid::new_v4()));
@@ -26,6 +78,297 @@ fn input(url: &str) -> Input {
         mode: "auto".into(),
         ..Default::default()
     }
+}
+
+#[test]
+fn activity_and_pairing_display() -> Result<()> {
+    use egui::{Event, Modifiers, PointerButton, pos2};
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let token = {
+        let mut q = m.lock().unwrap();
+        q.settings.dialog = false;
+        q.add(input("https://example.org/film.MP4"))?;
+        let job = &mut q.jobs[0];
+        job.status = Status::Running;
+        job.bytes = 1024;
+        job.total = 62464;
+        job.speed = 1024;
+        q.trace.values[59] = 1024;
+        q.token.clone()
+    };
+    let ctx = egui::Context::default();
+    let mut app = ui::Desktop::new(&ctx, m.clone(), true);
+    let mut frame = |events| {
+        let out = ctx.run_ui(
+            egui::RawInput {
+                focused: true,
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1160., 740.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame(ui),
+        );
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    frame(vec![]);
+    let labels = frame(vec![]);
+    assert!(labels.contains("Còn khoảng 00:01:00") && labels.contains("Thu gọn"));
+    assert!(labels.contains("Đỉnh 60 giây · 1.0 KB/s"));
+    let labels = frame(vec![Event::PointerMoved(pos2(851., 686.))]);
+    assert!(labels.contains("Mẫu gần nhất · 1.0 KB/s"));
+    m.lock().unwrap().jobs[0].speed = 0;
+    let pos = pos2(93., 670.);
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(vec![Event::PointerMoved(pos), button(true)]);
+    frame(vec![button(false)]);
+    let labels = frame(vec![]);
+    assert!(!labels.contains("Còn khoảng"));
+    assert!(labels.contains("Sao chép mã"));
+    assert!(!labels.contains(&token));
+    Ok(())
+}
+#[test]
+fn priority_fifo_hold_and_queue_upgrade() -> Result<()> {
+    use crate::manager::Priority::*;
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    for (n, p) in [Low, Normal, High, High, High, High]
+        .into_iter()
+        .enumerate()
+    {
+        let mut item = input(&format!("https://example.org/{n}.zip"));
+        item.priority = p;
+        item.hold = n == 4;
+        item.limit_kib = 64;
+        q.add(item)?;
+    }
+    let now = std::time::Instant::now();
+    q.jobs[0].retry_at = Some(now + std::time::Duration::from_secs(2));
+    assert_eq!(q.jobs[1].status, Status::Paused);
+    for n in [2, 3, 1, 0] {
+        let next = q.next_ready(now).unwrap();
+        assert_eq!(next.name, format!("{n}.zip"));
+        next.status = Status::Running;
+    }
+    assert!(q.next_ready(now).is_none());
+    let id = q.jobs[1].id.clone();
+    q.action("resume", &id)?;
+    assert_eq!(q.next_ready(now).unwrap().id, id);
+    q.tune(&id, Low, 99)?;
+    let mut settings = q.settings.clone();
+    settings.limit_kib = 888;
+    q.configure(settings)?;
+    drop(q);
+    let path = tmp.0.join("test.json");
+    let m = Manager::load(path.clone())?;
+    let q = m.lock().unwrap();
+    assert_eq!(q.settings.limit_kib, 888);
+    assert_eq!((q.jobs[1].priority, q.jobs[1].limit_kib), (Low, 99));
+    let mut old = serde_json::to_value(&*q)?;
+    old["settings"].as_object_mut().unwrap().remove("limit_kib");
+    for item in old["jobs"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("priority");
+        item.as_object_mut().unwrap().remove("limit_kib");
+    }
+    fs::write(&path, serde_json::to_vec(&old)?)?;
+    let old = Manager::load(path)?;
+    let queue = old.lock().unwrap();
+    assert_eq!(queue.settings.limit_kib, 0);
+    assert!(
+        queue
+            .jobs
+            .iter()
+            .all(|j| j.priority == Normal && j.limit_kib == 0 && j.status == Status::Paused)
+    );
+    Ok(())
+}
+
+#[test]
+fn bandwidth_shared_across_jobs_and_lanes() -> Result<()> {
+    use std::{io::Read, time::Instant};
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.add(input("https://example.org/a.zip"))?;
+    q.add(input("https://example.org/b.zip"))?;
+    let jobs = q.jobs.clone();
+    let mut settings = q.settings.clone();
+    for (files, global, local) in [(2, 256, 0), (1, 512, 128)] {
+        settings.limit_kib = global;
+        q.configure(settings.clone())?;
+        q.tune(&jobs[0].id, jobs[0].priority, local)?;
+        let start = Instant::now();
+        thread::scope(|s| {
+            for j in jobs.iter().take(files) {
+                for _ in 0..4 {
+                    s.spawn(move || {
+                        let data = vec![73; 32 * 1024];
+                        let mut out = vec![];
+                        j.paced(data.as_slice()).read_to_end(&mut out).unwrap();
+                        assert_eq!(out, data);
+                    });
+                }
+            }
+        });
+        let seconds = start.elapsed().as_secs_f64();
+        println!(
+            "{files} files x 4 readers, global {global}, local {local}, measured {:.1} KiB/s",
+            files as f64 * 128. / seconds
+        );
+        assert!((0.90..5.).contains(&seconds));
+    }
+    Ok(())
+}
+
+#[test]
+fn bandwidth_live_edit_pause_and_media() -> Result<()> {
+    use std::{io::Read, time::Duration};
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let jobs = {
+        let mut q = m.lock().unwrap();
+        let mut settings = q.settings.clone();
+        settings.limit_kib = 300;
+        settings.parallel = 3;
+        q.configure(settings)?;
+        for n in 0..3 {
+            let mut item = input(&format!("https://example.org/{n}.m3u8"));
+            item.limit_kib = if n == 1 { 50 } else { 0 };
+            q.add(item)?;
+        }
+        q.jobs.clone()
+    };
+    let a = jobs[0].reserve_stream(&m);
+    let b = jobs[1].reserve_stream(&m);
+    assert_eq!((a.rate, b.rate), (100 * 1024, 50 * 1024));
+    let c = jobs[2].reserve_stream(&m);
+    assert_eq!(c.rate, 150 * 1024);
+    drop((b, c));
+    let j = &jobs[0];
+    let mut q = m.lock().unwrap();
+    let mut settings = q.settings.clone();
+    settings.parallel = 4;
+    assert!(q.configure(settings.clone()).is_err());
+    settings.parallel = 3;
+    settings.limit_kib = 0;
+    assert!(q.configure(settings.clone()).is_err());
+    assert!(q.tune(&j.id, j.priority, 1).is_err());
+    drop(q);
+    drop(a);
+    let mut q = m.lock().unwrap();
+    q.configure(settings)?;
+    for cancel in [false, true] {
+        q.jobs[0].status = Status::Running;
+        q.tune(&j.id, j.priority, 1)?;
+        let reader = j.clone();
+        let t = thread::spawn(move || reader.paced(&[0; 32768][..]).read_exact(&mut [0; 32768]));
+        thread::sleep(Duration::from_millis(50));
+        assert!(!t.is_finished());
+        if cancel {
+            q.action("pause", &j.id)?;
+        } else {
+            q.tune(&j.id, j.priority, 0)?;
+        }
+        assert_eq!(t.join().unwrap().is_err(), cancel);
+    }
+    Ok(())
+}
+
+#[test]
+fn desktop_bulk_and_bandwidth() -> Result<()> {
+    use egui::{Event, Modifiers, PointerButton};
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let ctx = egui::Context::default();
+    let mut app = ui::Desktop::new(&ctx, m.clone(), true);
+    let mut frame = |events| {
+        let out = ctx.run_ui(
+            egui::RawInput {
+                focused: true,
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(880., 565.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame(ui),
+        );
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.pos + t.galley.size() * 0.5))
+                }
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    macro_rules! click {
+        ($label:expr) => {{
+            frame(vec![]);
+            let labels = frame(vec![]);
+            let pos = labels[$label];
+            assert!(pos.x < 880. && pos.y < 565.);
+            let button = |pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![Event::PointerMoved(pos), button(true)]);
+            frame(vec![button(false)]);
+        }};
+    }
+    click!("Giới hạn");
+    click!("2 MiB/s");
+    click!("Áp dụng");
+    assert_eq!(m.lock().unwrap().settings.limit_kib, 2048);
+    click!("Thêm nhiều liên kết");
+    frame(vec![]);
+    frame(vec![]);
+    frame(vec![Event::Paste("https://example.org/a.zip\nhttps://EXAMPLE.ORG/a.zip#x\nfile:///tmp\nhttps://example.org/b.jpg".into())]);
+    assert!(frame(vec![]).contains_key("2 mới  ·  1 trùng  ·  1 không hợp lệ"));
+    click!("Đánh số từ 001");
+    click!("Cao");
+    click!("Xếp hàng để tải sau · Chờ bấm Tiếp tục");
+    click!("Xếp hàng");
+    let q = m.lock().unwrap();
+    assert_eq!(q.jobs.len(), 2);
+    assert!(
+        q.jobs
+            .iter()
+            .all(|j| j.status == Status::Paused && j.priority == crate::manager::Priority::High)
+    );
+    assert_eq!(q.jobs[1].output_name("a.zip"), "001.zip");
+    assert_eq!(q.jobs[0].output_name("b.jpg"), "002.jpg");
+    drop(q);
+    click!("002");
+    click!("Ưu tiên và tốc độ");
+    click!("Thấp");
+    click!("Lưu thay đổi");
+    assert_eq!(
+        m.lock().unwrap().jobs[0].priority,
+        crate::manager::Priority::Low
+    );
+    Ok(())
 }
 #[test]
 fn modes_and_paths() {
@@ -334,6 +677,10 @@ fn paired_status_tracks_extension_version() {
             );
         }
     }
+    let mut q = m.lock().unwrap();
+    q.action("rotate", "").unwrap();
+    assert!(q.extension_version.is_none());
+    assert!(q.token != token);
 }
 fn mock_update(m: &Shared) {
     let mut m = m.lock().unwrap();
@@ -431,6 +778,73 @@ fn native_update_dialog() -> Result<()> {
         notice::activate_update(&shared);
     });
     native::run(m, true)
+}
+#[test]
+fn recovery_dialog_checks_before_replacing() -> Result<()> {
+    use egui::{Event, Modifiers, PointerButton};
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let old = "https://example.org/file.zip";
+    let next = "https://example.org/fresh.zip";
+    {
+        let mut q = m.lock().unwrap();
+        let mut item = input(old);
+        item.source_page = Some("https://example.org/list".into());
+        q.add(item)?;
+        q.jobs[0].status = Status::Error;
+        q.jobs[0].error = "HTTP 403".into();
+        q.jobs[0].resumable = Some(true);
+        q.pending = Some(q.jobs[0].id.clone());
+    }
+    let ctx = egui::Context::default();
+    let mut app = ui::Desktop::new(&ctx, m.clone(), true);
+    let mut frame = |events| {
+        let raw = egui::RawInput {
+            focused: true,
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(880., 565.),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(raw, |ui| app.frame(ui));
+        output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.pos + t.galley.size() * 0.5))
+                }
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let click = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(vec![]);
+    frame(vec![]);
+    let labels = frame(vec![]);
+    assert!(labels.contains_key("Mở trang nguồn") && labels.contains_key("Đổi nơi lưu"));
+    let pos = labels["Thay liên kết"];
+    frame(vec![Event::PointerMoved(pos), click(pos, true)]);
+    frame(vec![click(pos, false)]);
+    frame(vec![Event::Paste(next.into())]);
+    let labels = frame(vec![]);
+    assert!(!labels.contains_key("Tiếp tục") && !labels.keys().any(|s| s.contains("fresh.zip")));
+    let pos = labels["Kiểm tra và tiếp tục"];
+    frame(vec![Event::PointerMoved(pos), click(pos, true)]);
+    frame(vec![click(pos, false)]);
+    let q = m.lock().unwrap();
+    assert_eq!(q.jobs[0].url, old);
+    assert_eq!(q.jobs[0].replacement.as_deref(), Some(next));
+    assert_eq!(q.jobs[0].status, Status::Queued);
+    assert!(!fs::read_to_string(tmp.0.join("test.json"))?.contains(next));
+    Ok(())
 }
 #[test]
 fn desktop_add_link_and_open_progress() -> Result<()> {
@@ -565,6 +979,14 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     let tmp = Sandbox::new();
     let m = tmp.queue();
     let token = m.lock().unwrap().token.clone();
+    let mut check = tiny_http::TestRequest::new()
+        .with_method(Method::Get)
+        .with_path("/status")
+        .with_header(tiny_http::Header::from_bytes("host", ADDRESS).unwrap())
+        .with_header(tiny_http::Header::from_bytes("x-sudm-token", token.as_str()).unwrap())
+        .with_header(tiny_http::Header::from_bytes("x-sudm-version", update::VERSION).unwrap())
+        .into();
+    assert_eq!(request(&mut check, &m).0, 200);
     let mut req = tiny_http::TestRequest::new().with_method(Method::Post)
         .with_path("/prompt")
         .with_header(tiny_http::Header::from_bytes("host",ADDRESS).unwrap())
@@ -700,6 +1122,17 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     );
     assert_eq!(tmp.queue().lock().unwrap().jobs.len(), 11);
     drop(q);
+    {
+        let mut q = m.lock().unwrap();
+        q.action("pause", "")?;
+        assert!(q.jobs.iter().all(|j| j.status == Status::Paused));
+        q.action("resume", "")?;
+        assert!(q.jobs.iter().all(|j| j.status == Status::Queued));
+        assert_eq!(
+            q.next_ready(std::time::Instant::now()).unwrap().name,
+            "Video tự chọn.mkv"
+        );
+    }
     m.lock().unwrap().prompt(vec![
         input("https://example.org/new.jpg"),
         input("https://example.org/1.jpg"),
@@ -1199,11 +1632,17 @@ fn https_download() -> Result<()> {
     ] {
         let info = direct::inspect(&input(url), false)?;
         assert!(info.size.is_some_and(|s| s > 0));
-        m.lock().unwrap().add(input(url))?;
+        let mut item = input(url);
+        item.limit_kib = 2048;
+        m.lock().unwrap().add(item)?;
         let j = m.lock().unwrap().jobs[0].clone();
         fs::create_dir_all(j.work())?;
         println!("request {} {}", j.url, j.id);
+        let start = std::time::Instant::now();
         let (path, result_name) = direct::download(&m, &j, 8)?;
+        let rate = path.metadata()?.len() as f64 / 1024. / start.elapsed().as_secs_f64();
+        println!("HTTPS measured {rate:.1} KiB/s");
+        assert!(rate <= 2150.);
         println!("name {result_name}");
         let q = m.lock().unwrap();
         let job = &q.jobs[0];
@@ -1295,12 +1734,161 @@ fn media_fixture() -> Result<()> {
         .unwrap()
         .to_string();
     fs::create_dir_all(job.work())?;
-    let meta = media::inspect(&job.url, false, 0, true, &Default::default())?;
+    let meta = media::inspect(
+        &job.url,
+        false,
+        0,
+        true,
+        media::Output::Auto,
+        &Default::default(),
+    )?;
     assert_eq!(meta.name, "sample.mp4");
     let (path, name) = media::download(&m, &job, 8)?;
     assert_eq!(name, "sample.mp4");
     assert_eq!(fs::read(path)?, fs::read(input_file)?);
     assert!(m.lock().unwrap().jobs[0].bytes > 0);
+    job.output = media::Output::Mp3;
+    assert!(media::download(&m, &job, 2).is_err());
+    Ok(())
+}
+#[test]
+fn format_bridge_without_socket() {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let valid = m.lock().unwrap().token.clone();
+    let call = |path: &str, token: &str, data: &'static str| {
+        let mut req = tiny_http::TestRequest::new()
+            .with_path(path)
+            .with_method(Method::Post)
+            .with_header(tiny_http::Header::from_bytes("Host", ADDRESS).unwrap())
+            .with_header(
+                tiny_http::Header::from_bytes("Origin", "chrome-extension://test").unwrap(),
+            )
+            .with_header(tiny_http::Header::from_bytes("X-SuDM-Token", token).unwrap())
+            .with_body(data)
+            .into();
+        request(&mut req, &m).0
+    };
+    assert_eq!(call("/formats", "wrong", "{}"), 403);
+    assert_eq!(
+        call("/formats", &valid, r#"{"url":"file:///test.mp4"}"#),
+        422
+    );
+    assert_eq!(
+        call(
+            "/formats",
+            &valid,
+            r#"{"url":"https://name:secret@example.org"}"#
+        ),
+        422
+    );
+    assert_eq!(
+        call(
+            "/prompt",
+            &valid,
+            r#"{"url":"https://example.org/movie","output":"invalid"}"#
+        ),
+        400
+    );
+    assert_eq!(
+        call(
+            "/prompt",
+            &valid,
+            r#"{"url":"https://example.org/movie","mode":"media","output":{"height":720}}"#
+        ),
+        202
+    );
+    let q = m.lock().unwrap();
+    assert!(q.jobs.is_empty());
+    assert_eq!(q.prompts.len(), 1);
+    assert_eq!(q.prompts[0][0].output, media::Output::Height(720));
+}
+#[test]
+fn media_choices_persist() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let url = "https://example.org/video.m3u8";
+    let mut q = m.lock().unwrap();
+    for (i, output) in [r#"{"height":720}"#, r#""original""#, r#""mp3""#]
+        .iter()
+        .enumerate()
+    {
+        let entry: Input = serde_json::from_value(serde_json::json!({
+            "url":url, "mode":"media", "output":serde_json::from_str::<serde_json::Value>(output)?
+        }))?;
+        q.add(entry.clone())?;
+        assert!(q.add(entry).is_err());
+        assert_eq!(q.jobs.len(), i + 1);
+    }
+    drop(q);
+    let saved = tmp.queue();
+    let q = saved.lock().unwrap();
+    assert_eq!(q.jobs[0].output, media::Output::Mp3);
+    assert_eq!(q.jobs[1].output, media::Output::Original);
+    assert_eq!(q.jobs[2].output, media::Output::Height(720));
+    assert!(q.jobs[0].name.ends_with(".mp3"));
+    assert!(
+        serde_json::from_str::<Input>(r#"{"url":"https://example.org","output":"--invalid"}"#)
+            .is_err()
+    );
+    assert!(media::formats("file:///test", false).is_err());
+    Ok(())
+}
+#[test]
+#[ignore = "Requires local ffmpeg and yt-dlp"]
+fn audio_media_fixture() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let input_file = tmp.0.join("sound.mp4");
+    assert!(
+        Command::new(media::bin().join("ffmpeg.exe"))
+            .args([
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=256x144:rate=10:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac"
+            ])
+            .arg(&input_file)
+            .status()?
+            .success()
+    );
+    for (output, codec, ext) in [
+        (media::Output::Original, "aac", "m4a"),
+        (media::Output::Mp3, "mp3", "mp3"),
+    ] {
+        let mut entry = input("https://example.org/sound.mp4");
+        entry.output = output;
+        m.lock().unwrap().add(entry)?;
+        let mut job = m.lock().unwrap().jobs[0].clone();
+        job.url = reqwest::Url::from_file_path(&input_file)
+            .unwrap()
+            .to_string();
+        fs::create_dir_all(job.work())?;
+        let (path, name) = media::download(&m, &job, 2)?;
+        assert_eq!(name, format!("sound.{ext}"));
+        let test = Command::new(media::bin().join("ffprobe.exe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(path)
+            .output()?;
+        assert_eq!(String::from_utf8(test.stdout)?.trim(), codec);
+    }
     Ok(())
 }
 #[test]

@@ -13,15 +13,26 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+mod bandwidth;
 mod collision;
 #[cfg(test)]
 pub(crate) use collision::ask;
 mod files;
+mod timing;
+pub(crate) use timing::{Daily, Finish, Power};
 mod speed;
 pub(crate) use collision::{Collision, Decision, publish};
 pub(crate) use files::file_identity;
 
 pub type Shared = Arc<Mutex<Manager>>;
+#[derive(Serialize, Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
@@ -59,8 +70,28 @@ impl Completion {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default)]
+    pub limit_kib: u32,
+    #[serde(skip)]
+    global: bandwidth::Bucket,
+    #[serde(skip)]
+    local: bandwidth::Bucket,
     pub id: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_page: Option<String>,
+    #[serde(default)]
+    pub resumable: Option<bool>,
+    #[serde(skip)]
+    pub replacement: Option<String>,
+    #[serde(skip)]
+    pub relocate: Option<PathBuf>,
+    #[serde(skip)]
+    pub retries: usize,
+    #[serde(skip)]
+    pub retry_at: Option<Instant>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file_stamp: Option<files::Stamp>,
@@ -82,8 +113,12 @@ pub struct Job {
     pub media: bool,
     pub quality: u32,
     #[serde(default)]
+    pub output: crate::media::Output,
+    #[serde(default)]
     pub prefer_unmarked: bool,
     pub status: Status,
+    #[serde(default)]
+    timed_stop: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<Completion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,6 +143,30 @@ pub struct Job {
     meter: speed::Meter,
 }
 impl Job {
+    pub fn conflicts(&self, url: &str, media: bool, output: crate::media::Output) -> bool {
+        self.status != Done
+            && (self.url == url || self.replacement.as_deref() == Some(url))
+            && self.media == media
+            && self.output == output
+    }
+    fn failure(&mut self, error: anyhow::Error, now: Instant) {
+        if !self.media
+            && let Some(delay) = crate::direct::retry_delay(&error, self.retries)
+        {
+            self.retries += 1;
+            self.retry_at = Some(now + delay);
+            self.status = Queued;
+        } else {
+            self.replacement = None;
+            self.relocate = None;
+            self.retry_at = None;
+            self.error = format!("{error:#}");
+            self.status = Error;
+        }
+    }
+    fn ready(&self, now: Instant) -> bool {
+        self.status == Queued && self.retry_at.is_none_or(|time| time <= now)
+    }
     pub(crate) fn start_timer(&mut self, now: Instant) {
         self.started.get_or_insert(now);
         self.elapsed_ms.get_or_insert(0);
@@ -169,6 +228,10 @@ impl Job {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
+    #[serde(default)]
+    pub daily: Option<Daily>,
+    #[serde(default)]
+    pub limit_kib: u32,
     pub folder: PathBuf,
     pub lanes: usize,
     pub parallel: usize,
@@ -204,6 +267,9 @@ fn enabled() -> bool {
 }
 impl Settings {
     pub fn validate(&self) -> Result<()> {
+        if let Some(daily) = self.daily {
+            daily.validate()?;
+        }
         ensure!(
             self.folder.is_absolute()
                 && (self.temp.as_os_str().is_empty() || self.temp.is_absolute()),
@@ -227,6 +293,12 @@ impl Settings {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Manager {
+    #[serde(skip)]
+    pub power: Power,
+    #[serde(skip)]
+    global: bandwidth::Bucket,
+    #[serde(skip)]
+    streams: std::collections::HashMap<String, u64>,
     #[serde(skip)]
     pub trace: speed::Trace,
     #[serde(skip)]
@@ -257,7 +329,17 @@ pub struct Manager {
 }
 #[derive(Deserialize, Clone, Default)]
 pub struct Input {
+    #[serde(skip)]
+    pub priority: Priority,
+    #[serde(skip)]
+    pub limit_kib: u32,
+    #[serde(skip)]
+    pub hold: bool,
     pub url: String,
+    #[serde(default)]
+    pub source_page: Option<String>,
+    #[serde(default)]
+    pub output: crate::media::Output,
     #[serde(skip)]
     pub issue: String,
     #[serde(default)]
@@ -296,6 +378,9 @@ impl Input {
             && !document_name(&self.filename)
     }
     pub fn media(&self, url: &Url) -> bool {
+        if self.output != crate::media::Output::Auto {
+            return true;
+        }
         match self.mode.as_str() {
             "media" => true,
             "direct" => false,
@@ -322,6 +407,14 @@ impl Input {
     pub fn preview(&self, url: &Url) -> String {
         if let Some(name) = &self.custom_name {
             return clean_name(name);
+        }
+        if let Some(ext) = self.output.audio_extension() {
+            let name = self.suggested(url).unwrap_or_else(|| filename(url));
+            let stem = Path::new(&name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Audio");
+            return clean_name(&format!("{stem}.{ext}"));
         }
         if self.media(url) {
             if let Some(name) = self.suggested(url).filter(|n| {
@@ -474,7 +567,122 @@ pub fn filename(url: &Url) -> String {
     }
     name
 }
+fn source_page(value: &str) -> Option<String> {
+    let mut page = parse_url(value).ok()?;
+    page.set_query(None);
+    Some(page.to_string())
+}
+
+#[test]
+fn retries_yield_slots_and_respect_pause() -> Result<()> {
+    let tmp = std::env::temp_dir().join(format!("sudm-retry-{}", Uuid::new_v4()));
+    fs::create_dir(&tmp)?;
+    let m = Manager::load(tmp.join("test.json"))?;
+    let mut q = m.lock().unwrap();
+    q.add(Input {
+        url: "https://example.org/a.zip".into(),
+        source_page: Some("https://example.org/page?q=1#x".into()),
+        ..Default::default()
+    })?;
+    let id = q.jobs[0].id.clone();
+    let now = Instant::now();
+    let timeout = || anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::TimedOut));
+    assert_eq!(
+        q.jobs[0].source_page.as_deref(),
+        Some("https://example.org/page")
+    );
+    q.jobs[0].failure(timeout(), now);
+    assert!(!q.jobs[0].ready(now));
+    assert!(q.jobs[0].ready(now + Duration::from_secs(3)));
+    assert_eq!(q.active(), 0);
+    q.action("pause", &id)?;
+    assert!(!q.jobs[0].ready(now + Duration::from_secs(300)));
+    assert!(q.recover(&id, Some("file:///oops"), None).is_err());
+    q.action("resume", &id)?;
+    assert!(q.jobs[0].ready(now));
+    for _ in 0..6 {
+        q.jobs[0].failure(timeout(), now);
+        assert_eq!(q.jobs[0].status, Queued);
+    }
+    q.jobs[0].failure(timeout(), now);
+    assert_eq!(q.jobs[0].status, Error);
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
 impl Manager {
+    // Only queue a proposal here. Network checks and large copies run on a worker.
+    pub fn recover(&mut self, id: &str, link: Option<&str>, folder: Option<PathBuf>) -> Result<()> {
+        ensure!(
+            !self.closing && link.is_some() != folder.is_some(),
+            "Không thể sửa lượt tải"
+        );
+        let url = link
+            .map(|s| parse_url(s.trim()).map(String::from))
+            .transpose()?;
+        if let Some(url) = &url {
+            ensure!(
+                !self.jobs.iter().any(|j| j.id != id
+                    && j.status != Done
+                    && (j.url == *url || j.replacement.as_ref() == Some(url))),
+                "Liên kết đã có trong hàng đợi"
+            );
+        }
+        let i = self
+            .jobs
+            .iter()
+            .position(|j| j.id == id)
+            .context("Không tìm thấy lượt tải")?;
+        let old = self.jobs[i].clone();
+        ensure!(
+            matches!(old.status, Paused | Error),
+            "Hãy tạm dừng trước khi sửa"
+        );
+        ensure!(
+            url.is_none() || !old.media,
+            "Chỉ thay liên kết tải tệp trực tiếp"
+        );
+        ensure!(
+            folder.as_ref().is_none_or(|p| p.is_absolute()),
+            "Chọn thư mục đầy đủ"
+        );
+        let job = &mut self.jobs[i];
+        job.replacement = url;
+        job.relocate = folder;
+        job.retries = 0;
+        job.retry_at = None;
+        job.status = Queued;
+        job.error.clear();
+        if let Err(e) = self.save() {
+            self.jobs[i] = old;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn commit_recovery(&mut self, changed: &Job) -> Result<()> {
+        let i = self
+            .jobs
+            .iter()
+            .position(|j| j.id == changed.id)
+            .context("Lượt tải đã bị gỡ")?;
+        let old = self.jobs[i].clone();
+        old.check()?;
+        ensure!(old.status == Running, "Lượt tải đã dừng");
+        let live = &mut self.jobs[i];
+        live.url.clone_from(&changed.url);
+        live.folder.clone_from(&changed.folder);
+        live.route.clone_from(&changed.route);
+        live.scratch.clone_from(&changed.scratch);
+        live.replacement = None;
+        live.relocate = None;
+        if let Err(e) = self.save() {
+            self.jobs[i] = old;
+            return Err(e);
+        }
+        Ok(())
+    }
+
     pub fn load(path: PathBuf) -> Result<Shared> {
         let existing = path.exists();
         let mut m = if path.exists() {
@@ -488,6 +696,9 @@ impl Manager {
                 })
                 .context("Không tìm thấy thư mục tải xuống")?;
             Self {
+                power: Default::default(),
+                global: Default::default(),
+                streams: Default::default(),
                 trace: Default::default(),
                 collisions: Default::default(),
                 focus_collision: false,
@@ -503,6 +714,8 @@ impl Manager {
                 closing: false,
                 warning: String::new(),
                 settings: Settings {
+                    daily: None,
+                    limit_kib: 0,
                     folder,
                     lanes: 8,
                     parallel: 3,
@@ -524,6 +737,9 @@ impl Manager {
             }
         };
         m.path = path;
+        if let Some(daily) = m.settings.daily {
+            daily.validate()?;
+        }
         m.warning.clear();
         if existing && m.settings.check_updates && m.last_version != crate::update::VERSION {
             m.warning = format!(
@@ -533,11 +749,19 @@ impl Manager {
             );
         }
         m.last_version = crate::update::VERSION.into();
+        m.refresh_limit();
         for j in &mut m.jobs {
+            j.global = m.global.clone();
+            j.local.set(u64::from(j.limit_kib) * 1024);
             ensure!(Uuid::parse_str(&j.id).is_ok(), "ID lỗi");
             if matches!(j.status, Running | Pausing | Queued) {
-                j.status = Paused
+                j.status = if j.timed_stop && m.settings.daily.is_some() {
+                    Queued
+                } else {
+                    Paused
+                };
             }
+            j.timed_stop = false;
             if j.status != Done && !j.media && j.route.is_some() {
                 j.set_name(j.name.clone());
             }
@@ -580,26 +804,36 @@ impl Manager {
             };
             input.url = url.to_string();
             let media = input.media(&url);
-            if self
-                .jobs
+            if self.jobs.iter().any(|j| {
+                (j.url == input.url || j.replacement.as_ref() == Some(&input.url))
+                    && j.media == media
+                    && j.output == input.output
+                    && j.status != Done
+            }) || self
+                .prompts
                 .iter()
-                .any(|j| j.url == input.url && j.media == media && j.status != Done)
-                || self
-                    .prompts
-                    .iter()
-                    .flatten()
-                    .any(|p| p.url == input.url && p.media(&url) == media)
+                .flatten()
+                .any(|p| p.url == input.url && p.media(&url) == media && p.output == input.output)
             {
                 ensure!(batch, "Liên kết đã có trong SuDM");
                 input.issue = "Liên kết đã có trong SuDM".into();
             }
         }
+        self.cancel_power();
         self.prompts.push_back(inputs);
         self.foreground = true;
         Ok(())
     }
     pub fn configure(&mut self, s: Settings) -> Result<()> {
         s.validate()?;
+        ensure!(
+            self.streams.is_empty() || s.limit_kib == self.settings.limit_kib,
+            "Hãy tạm dừng các lượt tải qua yt-dlp trước khi đổi giới hạn chung."
+        );
+        ensure!(
+            self.streams.is_empty() || s.limit_kib == 0 || s.parallel == self.settings.parallel,
+            "Hãy tạm dừng các lượt tải qua yt-dlp trước khi chia lại băng thông cho số tệp song song mới."
+        );
         let changed = self.settings.startup != s.startup;
         if changed {
             crate::shell::startup(s.startup)?;
@@ -612,6 +846,7 @@ impl Manager {
             }
             return Err(e);
         }
+        self.refresh_limit();
         Ok(())
     }
     pub fn add_as(&mut self, input: Input, choice: Option<usize>) -> Result<()> {
@@ -638,7 +873,10 @@ impl Manager {
             self.jobs.drain(..added);
             return Err(e);
         }
-        if count == 1 && self.settings.dialog {
+        if added > 0 {
+            self.cancel_power();
+        }
+        if count == 1 && self.settings.dialog && !inputs[0].hold {
             self.pending = Some(self.jobs[0].id.clone());
         }
         Ok(errors)
@@ -651,7 +889,7 @@ impl Manager {
             !self
                 .jobs
                 .iter()
-                .any(|j| j.url == url.as_str() && j.media == media && j.status != Done),
+                .any(|j| j.conflicts(url.as_str(), media, input.output)),
             "Liên kết đã có trong hàng đợi"
         );
         let name = input.preview(&url);
@@ -680,12 +918,24 @@ impl Manager {
         };
         let scratch = (!s.temp.as_os_str().is_empty()).then(|| s.temp.clone());
         let auto_mode = input.allow_page_fallback(&url);
+        let local = bandwidth::Bucket::default();
+        local.set(u64::from(input.limit_kib) * 1024);
         self.jobs.insert(
             0,
             Job {
+                global: self.global.clone(),
+                local,
+                limit_kib: input.limit_kib,
+                priority: input.priority,
                 id: Uuid::new_v4().to_string(),
                 file_stamp: None,
                 url: url.to_string(),
+                source_page: input.source_page.as_deref().and_then(source_page),
+                resumable: None,
+                replacement: None,
+                relocate: None,
+                retries: 0,
+                retry_at: None,
                 name,
                 suggested_name: input.suggested(&url),
                 custom_name: input.custom_name.clone(),
@@ -697,12 +947,14 @@ impl Manager {
                 ipv4: s.ipv4,
                 media,
                 quality: self.settings.quality,
+                output: input.output,
                 prefer_unmarked: s.prefer_unmarked,
-                status: Queued,
+                status: if input.hold { Paused } else { Queued },
+                timed_stop: false,
                 completed_at: None,
                 elapsed_ms: None,
                 started: None,
-                total: 0,
+                total: if media { input.size } else { 0 },
                 bytes: 0,
                 lanes: 0,
                 lane_limit: Some(input.lane_limit.unwrap_or(s.lanes).clamp(1, 16)),
@@ -716,6 +968,13 @@ impl Manager {
         );
         Ok(())
     }
+    pub(crate) fn next_ready(&mut self, now: Instant) -> Option<&mut Job> {
+        // Newest first. max_by_key returns the last equal element (FIFO).
+        self.jobs
+            .iter_mut()
+            .filter(|j| j.ready(now))
+            .max_by_key(|j| j.priority)
+    }
     pub fn active(&self) -> usize {
         self.jobs
             .iter()
@@ -723,15 +982,21 @@ impl Manager {
             .count()
     }
     pub fn update_blocked(&self) -> bool {
-        !self.prompts.is_empty()
+        self.power.action.is_some()
+            || !self.prompts.is_empty()
             || self.active() > 0
             || self.jobs.iter().any(|j| j.status == Queued)
     }
     pub fn action(&mut self, action: &str, id: &str) -> Result<()> {
+        if matches!(action, "pause" | "resume") {
+            self.cancel_power();
+        }
         if action == "rotate" {
+            self.extension_version = None;
             self.token = Uuid::new_v4().simple().to_string()
         }
         if action == "clear" {
+            self.cancel_power();
             self.jobs.retain(|j| j.status != Done)
         }
         for j in &mut self.jobs {
@@ -739,15 +1004,18 @@ impl Manager {
                 continue;
             }
             match (action, &j.status) {
-                ("pause", Running) => {
-                    j.stop_timer(Instant::now());
-                    j.reset_speed();
-                    j.stop.store(true, Ordering::Relaxed);
-                    j.status = Pausing
+                ("pause", Running | Pausing) => j.stop_download(false),
+                ("pause", Queued) => {
+                    j.timed_stop = false;
+                    j.retry_at = None;
+                    j.replacement = None;
+                    j.relocate = None;
+                    j.status = Paused;
                 }
-                ("pause", Queued) => j.status = Paused,
                 ("resume", Paused | Error) if !self.closing => {
                     j.error.clear();
+                    j.retries = 0;
+                    j.retry_at = None;
                     j.status = Queued
                 }
                 _ => {}
@@ -785,12 +1053,19 @@ pub fn schedule(shared: Shared) {
             let default_lanes = m.settings.lanes;
             let ipv4 = m.settings.ipv4;
             m.sample_speed(Instant::now());
+            if !m.apply_hours(Daily::now()) {
+                continue;
+            }
             while m.active() < m.settings.parallel.clamp(1, 6) {
-                let Some(j) = m.jobs.iter_mut().rev().find(|j| j.status == Queued) else {
+                let now = Instant::now();
+                let Some(j) = m.next_ready(now) else {
                     break;
                 };
                 j.stop = Default::default();
+                j.timed_stop = false;
                 j.status = Running;
+                j.error.clear();
+                j.retry_at = None;
                 j.start_timer(Instant::now());
                 j.reset_speed();
                 j.lanes = 0;
@@ -819,18 +1094,22 @@ pub fn schedule(shared: Shared) {
                                 job.bytes = len;
                                 job.total = len;
                                 job.status = Done;
+                                job.timed_stop = false;
                                 job.completed_at = completed_at;
                                 job.record_file();
                                 completed = Some(job.clone());
                             }
-                            Err(_) if j.check().is_err() => job.status = Paused,
-                            Err(e) => {
-                                job.error = format!("{e:#}");
-                                job.status = Error
-                            }
+                            Err(_) if j.check().is_err() => job.stopped(),
+                            Err(e) => job.failure(e, ended),
                         }
                     }
+                    if m.power.action.is_some()
+                        && m.jobs.iter().any(|j| matches!(j.status, Error | Paused))
+                    {
+                        m.cancel_power();
+                    }
                     if let Err(e) = m.save() {
+                        m.power = Power::default();
                         m.warning = e.to_string()
                     }
                     let notify = m.settings.notify;
@@ -849,13 +1128,26 @@ pub fn schedule(shared: Shared) {
     });
 }
 fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, PathBuf, String)> {
+    let mut current = j.clone();
+    if let Some(folder) = current.relocate.take() {
+        crate::direct::relocate(m, &mut current, folder)?;
+    }
+    let j = &current;
     let choose = |path: &Path, alt: &str, replace| collision::ask(m, j, path, alt, replace);
     fs::create_dir_all(j.work()).context("Không tạo được thư mục tải")?;
     let (file, name) = if j.media {
+        if j.total > 0 {
+            crate::space::check(j, &j.name, j.total, 0)?;
+        }
         crate::media::download(m, j, lanes)?
     } else {
         match crate::direct::download(m, j, lanes) {
-            Err(err) if j.auto_mode && err.is::<crate::direct::MediaPage>() => {
+            Err(err)
+                if j.auto_mode
+                    && j.replacement.is_none()
+                    && j.bytes == 0
+                    && err.is::<crate::direct::MediaPage>() =>
+            {
                 j.check()?;
                 let mut video = j.clone();
                 video.media = true;
@@ -868,6 +1160,17 @@ fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, PathBuf, Strin
         }
     };
     j.check()?;
+    if j.replacement.is_some() {
+        let live = m
+            .lock()
+            .unwrap()
+            .jobs
+            .iter()
+            .find(|x| x.id == j.id)
+            .cloned()
+            .context("Không tìm thấy lượt tải")?;
+        return finish(&live, file, &name, &choose);
+    }
     finish(j, file, &name, &choose)
 }
 pub(crate) fn finish(
@@ -891,6 +1194,7 @@ pub(crate) fn finish(
                 .is_some_and(|e| e.raw_os_error() == Some(17)) =>
         {
             // ERROR_NOT_SAME_DEVICE. Never expose an incomplete file under its final name.
+            crate::space::require(&folder, len, "Ổ lưu")?;
             let part = folder.join(format!(".sudm-{}.tmp", Uuid::new_v4()));
             let mut out = fs::File::create_new(&part)?;
             let result = (|| -> Result<String> {

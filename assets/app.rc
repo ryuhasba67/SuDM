@@ -1,18 +1,18 @@
 1 ICON "assets/Su.ico"
 1 VERSIONINFO
-FILEVERSION 0,2,14,0
-PRODUCTVERSION 0,2,14,0
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
 BEGIN
  BLOCK "StringFileInfo"
  BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "FileDescription", "Su Download Manager"
-   VALUE "FileVersion", "0.2.14"
+   VALUE "FileVersion", "0.3.0"
    VALUE "OriginalFilename", "SuDM.exe"
    VALUE "InternalName", "SuDM"
    VALUE "ProductName", "Su Download Manager"
-   VALUE "ProductVersion", "0.2.14"
+   VALUE "ProductVersion", "0.3.0"
   END
  END
  BLOCK "VarFileInfo"

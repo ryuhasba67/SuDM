@@ -1,0 +1,55 @@
+# Lộ trình Su Download Manager (SuDM)
+
+Chốt ngày 29/12/2026, lấy mã nguồn 0.2.14 làm mốc. Đến 30/12/2026 đã đóng gói thử cả 6 mốc. **Bản thử mới nhất là 0.3.0**. Chưa phát hành. Các mục chưa đánh dấu cần thử thêm trên máy thật.
+
+Sau mỗi phiên làm việc, cập nhật trạng thái của mốc đang làm và đánh dấu các mục đã kiểm tra đạt. Ghi ngày, thay đổi thực tế, kết quả kiểm thử và phần còn lại vào [nhật ký tiến độ](PROGRESS.md). Ghi riêng việc phát hành khi đã xác nhận.
+
+Người dùng dự kiến cài bản mới nhất rồi mới phản hồi. Mỗi mốc cần chạy lại kiểm thử hồi quy, bổ sung tình huống biên cho tính năng mới, kiểm tra gói cài và thử nâng cấp trên bản sao. Giữ lại các mục chưa xác minh để thử ở mốc sau. Phân biệt kết quả mô phỏng với thử trực tiếp trên trình duyệt và ứng dụng.
+
+## 0.2.15 · Tiện ích trình duyệt — Đã đóng gói thử, chưa phát hành
+
+- [x] Làm mới popup theo giao diện đen than và vàng gold. Hiện trạng thái kết nối, số mục ở từng tab và nút bật tắt nhanh việc bắt lượt tải và nút nổi.
+- [x] Cho chọn nhiều mục ngay trong popup, chọn tất cả trong tab đang xem và gửi một lần sang hộp thoại tải nhóm hiện có của SuDM.
+- [x] Cho đặt ngưỡng dung lượng tối thiểu theo MB và quy tắc theo đuôi tệp. Phân biệt tệp chưa rõ dung lượng với tệp nhỏ.
+- [x] Cho tắt SuDM theo website, giữ Alt khi bấm liên kết trực tiếp để tải bằng trình duyệt và cho người dùng quay lại trình duyệt khi SuDM không tải được.
+- [ ] Xác minh giao diện và thao tác trên Chrome hoặc Edge thật với SuDM đang ghép nối. Thử Alt, chuyển hướng, tắt theo tên miền, tải nhóm và mất kết nối.
+
+## 0.2.16 · Video và âm thanh — Đã đóng gói thử, chưa phát hành
+
+- [x] Ưu tiên video đang phát, nhóm nguồn cùng thẻ video và hiện ảnh thu nhỏ nếu đọc được khung hình. Đã thử trên DOM mô phỏng có video tải trước và 125 ảnh.
+- [x] Hiện độ phân giải, FPS, bitrate, dung lượng, trạng thái phát trực tiếp và thông tin âm thanh khi xác định được. Phân biệt video chỉ có hình với nguồn có cả hình và tiếng.
+- [x] Cho chọn chất lượng từ nút nổi và popup, tải riêng âm thanh gốc hoặc chuyển sang MP3. Phân biệt định dạng gốc với định dạng cần chuyển đổi.
+- [ ] Thử trực tiếp trên Chrome hoặc Edge ghép nối với ứng dụng Windows. Kiểm tra thêm HLS qua HTTPS, DASH, trình phát nhúng và trang có nhiều video.
+
+## 0.2.17 · Phục hồi lượt tải — Đã đóng gói thử, chưa phát hành
+
+- [x] Mở trang nguồn và thay liên kết tệp trực tiếp. Kiểm tra mốc đã lưu, phạm vi, kích thước, ETag mạnh và dữ liệu trước khi dùng lại phần tải dở.
+- [x] Giới hạn thời gian chờ đọc, tự thử lại có giới hạn theo loại lỗi HTTP và hiển thị khả năng tải tiếp.
+- [x] Kiểm tra dung lượng ổ tạm và ổ đích khi biết kích thước. Báo dung lượng còn thiếu và cho đổi nơi lưu.
+- [ ] Thử mất mạng rồi có mạng lại trên máy thật, ghép nối trình duyệt với ứng dụng và thử mở trang nguồn. Đã kiểm tra hẹn thử lại bằng thời gian mô phỏng và tải tiếp bằng HTTPS thật.
+
+## 0.2.18 · Băng thông và hàng đợi — Đã đóng gói thử, chưa phát hành
+
+- [x] Đặt giới hạn tốc độ chung cạnh biểu đồ và giới hạn riêng từng tệp. HTTP áp dụng ngay. Với yt-dlp, tạm dừng trước khi đổi hạn mức rồi tiếp tục.
+- [x] Cho đặt ưu tiên cao, bình thường hoặc thấp. Khi có chỗ trống, xét các lượt sẵn sàng và giữ thứ tự thêm nếu cùng mức ưu tiên.
+- [x] Dán nhiều liên kết hoặc nhập TXT UTF-8, lọc trùng, chọn thư mục, đánh số từ 001 và chọn bắt đầu ngay hoặc chờ bấm Tiếp tục.
+- [ ] Đo thêm tốc độ khi tải đồng thời HTTP và HLS qua mạng thật. Thử chọn TXT và thư mục bằng hộp thoại Windows trên máy dùng hằng ngày.
+
+## 0.2.19 · Lịch tải và cửa sổ thu gọn — Đã đóng gói thử, chưa phát hành
+
+- [x] Hẹn khung giờ hằng ngày theo Windows, kể cả qua nửa đêm. Tách lượt chờ theo lịch khỏi lượt tự tạm dừng.
+- [x] Cho chọn ngủ hoặc tắt máy một lần sau khi tải thành công toàn bộ hàng đợi. Đã thử điều kiện kích hoạt, hủy và đếm ngược 60 giây bằng mô phỏng.
+- [x] Thêm cửa sổ luôn nổi theo dõi tiến độ và tốc độ. Đã thử mở, xác nhận thuộc tính luôn nổi và trở về cửa sổ chính trên bản portable.
+- [ ] Xác minh ngủ và tắt máy trên máy thử riêng. Thử thêm lượt tải đi qua giờ kết thúc trên mạng thật và nhiều màn hình với DPI khác nhau.
+
+## 0.3.0 · Hoàn thiện trải nghiệm — Đã đóng gói thử, chưa phát hành
+
+- [x] Đồng bộ nhãn dung lượng, hiện giờ dự kiến khi thêm tệp ngoài lịch tải, ẩn mã ghép nối và làm rõ cách gửi nhóm từ tiện ích. Kiểm tra danh sách dài và hai kích thước màn hình.
+- [x] Đo lại ghi trực tiếp 6,9 GB trên cả 0.2.14 và 0.3.0, đối chiếu từng byte. Thử tải HTTPS qua 8 và 16 luồng. Giữ mặc định 8 luồng, tối đa 16.
+- [x] Thử ghép nối và gửi nhóm bằng mô phỏng, tạm dừng và tiếp tục bằng bản portable tải HTTPS thật. Kiểm tra nâng cấp từ 6 bản sao 0.2.14–0.2.19.
+- [ ] Xác nhận quy trình liền mạch trên Chrome hoặc Edge thật với ứng dụng đang ghép nối. Môi trường thử chặn kết nối localhost với mã Windows 10013.
+
+## Quyết định về phạm vi
+
+- **Torrent và Magnet** đã loại khỏi kế hoạch phát triển SuDM.
+- **Cookie trình duyệt** chỉ xem xét lại khi có nhu cầu tải thường xuyên nhiều tệp cần đăng nhập mà trình duyệt tải được nhưng SuDM không lấy được. Chưa xếp vào phiên bản nào. Hiện SuDM tiếp tục để trình duyệt xử lý các lượt tải cần phiên đăng nhập và không thu thập cookie hay thông tin đăng nhập.

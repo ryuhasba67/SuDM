@@ -29,6 +29,7 @@ expect(!item("blob:test") && !item("file:///fake"), "Unsafe URL");
 expect(social("https://v.douyin.com/-Example/") && social("https://www.douyin.com/?modal_id=123"), "Douyin links");
 expect(!social("https://www.facebook.com/watch/") && !social("https://notdouyin.com/video/123"), "No feed or lookalike");
 const manifest = JSON.parse(read("extension/manifest.json"));
+expect(manifest.version === read("Cargo.toml").match(/^version = "([^"]+)"/m)?.[1], "Desktop and extension versions agree");
 for (
   const file of [
     ...Object.values(manifest.icons),
@@ -38,19 +39,20 @@ for (
   ]
 ) Deno.statSync("extension/" + file);
 const { document: popup } = parseHTML(read("extension/popup.html"));
+const local = {};
 const chrome = {
   runtime: { getManifest: () => manifest, sendMessage: async (m) => m.action === "list" ? [] : { ok: true, message: "SuDM 0.2.9" } },
   tabs: {
     query: async () => [{ id: 1, url: "https://example.org/" }],
     sendMessage: async () => [item("https://example.org/a.mp4", "Video")],
   },
-  storage: { local: { get: async () => ({}) } },
+  storage: { local: { get: async () => local, set: async (changes) => Object.assign(local, changes) } },
 };
 const scan = new Function(
   "chrome",
   "document",
   read("extension/icons.js") + "\n" + read("extension/detect.js") + "\n" + read("extension/popup.js") +
-    "\nreturn Object.assign(scan,{connect})",
+    "\nreturn Object.assign(scan,{connect,mediaSize})",
 )(chrome, popup);
 await scan();
 expect(!popup.getElementById("mismatch").hidden, "Show version mismatch");
@@ -60,6 +62,34 @@ expect(popup.getElementById("mismatch").hidden, "Hide mismatch after extension u
 expect(popup.getElementById("entries").textContent.includes("a.mp4"), "Popup list");
 expect(manifest.permissions.includes("downloads"), "Missing browser download permission");
 expect(popup.getElementById("intercept").checked, "Intercept by default");
+expect(scan.mediaSize(1) === "1 B" && scan.mediaSize(1536) === "1.5 KB" &&
+  scan.mediaSize(2147483648) === "2.0 GB", "Consistent file sizes");
+const paired = chrome.runtime.sendMessage;
+chrome.runtime.sendMessage = async () => ({ok:false,pairing:true,message:"Mã không đúng"});
+await scan.connect("invalid-test-value");
+expect(!local.token && !popup.getElementById("settings").hidden &&
+  !popup.getElementById("offline").hidden, "Rejected code is never saved");
+chrome.runtime.sendMessage = async () => { throw Error("offline"); };
+await scan.connect();
+expect(!popup.getElementById("retry").disabled, "Retry enabled after service failure");
+let resolveOldCheck;
+chrome.runtime.sendMessage = () => new Promise((resolve) => resolveOldCheck = resolve);
+const oldCheck = scan.connect();
+chrome.runtime.sendMessage = paired;
+await popup.getElementById("retry").onclick();
+resolveOldCheck({ok:false,pairing:true,message:"stale"});
+await oldCheck;
+expect(popup.getElementById("offline").hidden && popup.getElementById("settings").hidden &&
+  popup.getElementById("status").className === "ok", "Stale checks cannot undo a successful retry");
+let resolveOldScan;
+chrome.tabs.sendMessage = () => new Promise((resolve) => resolveOldScan = resolve);
+const oldScan = scan();
+await new Promise((resolve) => setTimeout(resolve,0));
+chrome.tabs.sendMessage = async () => [item("https://example.org/a.mp4", "Video")];
+await scan();
+resolveOldScan([item("https://example.org/stale.mp4", "Video")]);
+await oldScan;
+expect(!popup.getElementById("entries").textContent.includes("stale.mp4"), "Ignore late scan from previous tab");
 
 // Exercise the actual service worker against fake Chromium events and a local bridge stub.
 const noop = { addListener() {} };
@@ -80,6 +110,7 @@ const api = {
     onInstalled: noop,
   },
   storage: {
+    onChanged: noop,
     session: { get: async () => structuredClone(session), set: async (v) => Object.assign(session, v) },
     local: { get: async () => prefs },
   },
@@ -106,15 +137,21 @@ const bridge = async (url, opts) => {
   actions.push(url.split("/").pop());
   body = JSON.parse(opts.body);
   if (status === 0) throw Error("offline");
+  if (url.endsWith("/formats") && status === 200) {
+    return { status, json: async () => ({live:true, choices:[
+      {label:"720p · 30 fps",output:{height:720}}, {label:"Chuyển sang MP3",output:"mp3"},
+    ]}) };
+  }
   return { status, text: async () => "ok" };
 };
 const worker = new Function(
   "chrome",
   "importScripts",
-  "fetch",
+  "fetch", "setTimeout",
   read("extension/detect.js") + "\n" + read("extension/worker.js") + "\nreturn {pending,dispositionFilename}",
 );
-const { pending, dispositionFilename } = worker(api, () => {}, bridge);
+let expireLink;
+const { pending, dispositionFilename } = worker(api, () => {}, bridge, (fn) => expireLink = fn);
 const cd = "attachment; filename=\"fallback.mkv\"; filename*=UTF-8''Phim%20th%E1%BB%AD.mkv";
 expect(dispositionFilename(cd) === "Phim thử.mkv", "Unicode header");
 expect(dispositionFilename('attachment; filename="a;b.mkv"') === "a;b.mkv", "Quoted semicolon");
@@ -169,6 +206,10 @@ expect(body.filename === "Phim thử.mkv" && body.url === url, "Filename without
 expect(body.size === 41000, "Send full file length rather than partial response size");
 await take({ ...download, totalBytes: 81000 });
 expect(body.size === 81000, "Prefer current browser transfer size");
+await take({ ...download, referrer: "https://example.org/report?id=42#section" });
+expect(body.source_page === "https://example.org/report", "Store source page without query or fragment");
+await take({ ...download, referrer: "file:///example" });
+expect(!body.source_page, "Do not send local page addresses");
 const report = { ...download, filename: "Report.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
 for (const url of [
   "https://www.facebook.com/groups/insights/export_page_insights_file/?export_run_id=123",
@@ -203,6 +244,146 @@ expect(await take({ ...download, incognito: true }) === "suggest", "Private wind
 expect(await take({ ...download, byExtensionId: "other" }) === "suggest", "Other extension");
 prefs.token = "";
 expect(await take() === "suggest", "Unpaired");
+
+// 0.2.15: automatic rules must never apply to explicit sends or override report protection.
+status = 202;
+Object.assign(prefs, { token: "test-only", minMB: 1, skipTypes: ".txt, TAR.GZ", forceTypes: "*.ZIP, xlsx" });
+const file = (filename, totalBytes) => ({
+  ...download, filename, totalBytes, mime: "application/octet-stream", url: "https://cdn.example.org/" + filename,
+});
+const accepted = "prompt,suggest,cancel-42,erase-42-interrupted";
+for (const [name, bytes, capture] of [
+  ["tiny.iso", 1048575, false], ["limit.iso", 1048576, true], ["unknown.iso", -1, true],
+  ["empty.iso", 0, true], ["BIG.Txt", 2345678, false], ["tiny.zip", 1, true],
+  ["test.tar.gz", 4500000, false], ["test.gz", 4500000, true], ["a.zip.exe", 5, false],
+]) expect(await take(file(name, bytes)) === (capture ? accepted : "suggest"), "Filter " + name);
+expect(await take(download) === "suggest", "Use cached full length for unknown download");
+expect(await take({ ...report, url: "https://example.org/export/test.xlsx" }) === "suggest", "Export wins over force rule");
+expect((await sendGroup([item("https://example.org/test.txt")])).ok, "Manual choice ignores automatic filters");
+prefs.excludedSites = ["blocked.example.org"];
+const big = file("big.iso", 2000000);
+for (const field of ["url", "finalUrl", "referrer"]) {
+  expect(await take({ ...big, [field]: "https://BLOCKED.example.org:443/a" }) === "suggest", "Exclude " + field);
+}
+expect(await take({ ...big, referrer: "https://notblocked.example.org/" }) === accepted, "Exact host matching");
+api.tabs.get = async () => ({ url: "https://blocked.example.org/" });
+expect(!(await sendGroup(gallery)).ok && !actions.length, "Excluded tab cannot send from child frame");
+onResponse({ tabId: 88, url: "https://cdn.example.org/movie.mp4", statusCode: 200, method: "GET" });
+await pending.get(88);
+expect(!session["tab-88"], "Excluded site has no network list");
+const clickLink = () => onWorkerMessage({ action: "browserLink", url: big.url + "#test" },
+  { id: "sudm", tab: { id: 4 } }, () => {});
+clickLink();
+expect(await take(file("different.zip", 30)) === accepted, "Alt does not steal another download");
+expect(await take({ ...big, finalUrl: "https://cdn.example.org/different.iso" }) === "suggest", "Alt redirect");
+expect(await take(big) === accepted, "Alt is consumed only once");
+clickLink();
+expireLink();
+expect(await take(big) === accepted, "Stale Alt click");
+Object.assign(prefs, { excludedSites: [], minMB: 0, skipTypes: "", forceTypes: "" });
+
+const elem = (id) => popup.getElementById(id);
+const tick = (el, value) => {
+  el.checked = value;
+  return el.onchange();
+};
+const sample = [item("https://example.org/movie.mp4"), item("https://example.org/live.m3u8", "HLS", 123456),
+  item("https://example.org/sound.m4a"), ...gallery];
+let network = sample, sentBatch, ok = false;
+chrome.runtime.sendMessage = async (m) => {
+  if (m.action === "list") return network;
+  sentBatch = m.entries;
+  return { ok, message: ok ? "Đã gửi" : "Lỗi" };
+};
+chrome.tabs.sendMessage = async () => [sample[0]];
+await scan();
+const selectTab = (n) => elem("tabs").children[n].onclick();
+expect(elem("tabs").children[0].textContent === "Tất cả 13", "Deduplicate media");
+selectTab(1);
+expect(elem("entries").children.length === 2 && !elem("entries").textContent.includes("121 KB"), "HLS in Video without manifest size");
+tick(elem("all"), true);
+selectTab(3);
+expect(!elem("all").checked && !elem("all").indeterminate, "Tab selection is scoped");
+tick(elem("entries").querySelector("input"), true);
+expect(elem("all").indeterminate && elem("batch").textContent.includes("3"), "Selection across tabs");
+await scan();
+expect(elem("batch").textContent.includes("3"), "Refreshing keeps valid selections");
+elem("clearSelection").onclick();
+expect(elem("batch").disabled && elem("clearSelection").hidden, "Clear selections in all tabs");
+selectTab(1);
+tick(elem("all"), true);
+selectTab(3);
+tick(elem("entries").querySelector("input"), true);
+await elem("batch").onclick();
+expect(sentBatch.length === 3 && !elem("batch").disabled, "Retry after failure");
+ok = true;
+await elem("batch").onclick();
+expect(elem("batch").disabled && elem("entries").querySelector("input").disabled, "Successful send clears selection");
+network = Array.from({length: 129}, (_, i) => item("https://example.org/" + i + ".mp4"));
+await scan();
+selectTab(1);
+tick(elem("all"), true);
+expect(elem("batch").disabled && elem("note").textContent.includes("128"), "Do not silently truncate");
+const submitRules = () => elem("filters").onsubmit({preventDefault() {}});
+elem("skipTypes").value = ".TXT, .tar.gz";
+elem("forceTypes").value = "txt";
+await submitRules();
+expect(!local.skipTypes, "Reject conflicting rules");
+elem("forceTypes").value = "*.ZIP";
+elem("minMB").value = "1.5";
+await submitRules();
+expect(local.skipTypes === "txt, tar.gz" && local.forceTypes === "zip" && local.minMB === 1.5, "Save rules");
+await tick(elem("site"), false);
+expect(local.excludedSites.includes("example.org") && elem("media").hidden, "Disable site");
+await tick(elem("site"), true);
+expect(!local.excludedSites.length && !elem("media").hidden, "Restore site");
+
+// Drive the real popup and worker together, with only Chromium and the desktop bridge stubbed.
+chrome.runtime.sendMessage = (m) => new Promise((resolve) => onWorkerMessage(m, {id: api.runtime.id}, resolve));
+chrome.tabs.sendMessage = async () => network.slice(0, 120);
+session["tab-1"] = network.slice(120, 128);
+await scan();
+selectTab(0);
+tick(elem("all"), true);
+actions.length = 0;
+await Promise.all([elem("batch").onclick(), elem("batch").onclick()]);
+expect(actions.join() === "prompt" && body.length === 128 && body.every((e, i) => e.url === network[i].url),
+  "128 items, one POST even on double click, original order");
+delete session["tab-1"];
+chrome.tabs.sendMessage = async () => gallery.slice(0, 1);
+await scan();
+actions.length = 0;
+await elem("entries").querySelector("button").onclick();
+expect(actions.join() === "prompt" && body.url === gallery[0].url && !Array.isArray(body), "Single item keeps old wire format");
+const activeVideo = item("https://example.org/current.mp4", "Video");
+const alternate = item("https://example.org/other.mp4", "Video");
+session["tab-1"] = [{...activeVideo, size: 2097152}];
+chrome.tabs.sendMessage = async () => [sample[1], {...activeVideo, playing:true, group:1, details:["1080p"]},
+  {...alternate, group:1}];
+actions.length = 0;
+await scan();
+expect(!actions.length, "Scanning should not contact the desktop for formats");
+const mediaRows = elem("entries").querySelectorAll(".row");
+expect(mediaRows[0].textContent.includes("Đang phát") && mediaRows[0].textContent.includes("1080p") &&
+  mediaRows[0].textContent.includes("2.0 MB") && mediaRows[1].textContent.includes("Nhóm 1"), "Merge DOM and network metadata");
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+status = 400;
+mediaRows[0].querySelectorAll("button")[1].onclick();
+await settle();
+expect(elem("choices").textContent.includes("0.2.16") && actions.join() === "formats", "Handle older desktop");
+status = 200;
+elem("quality").onclick();
+await settle();
+expect(elem("choices").textContent.includes("720p") && elem("choices").textContent.includes("trực tiếp"), "Live stream picker");
+status = 202;
+const chooseHeight = elem("choices").querySelector("button");
+chooseHeight.onclick({isTrusted:false});
+expect(actions.join() === "formats,formats", "Untrusted choice cannot submit");
+chooseHeight.onclick({isTrusted:true});
+await settle();
+expect(actions.join() === "formats,formats,prompt" && body.output.height === 720 && body.mode === "media" &&
+  body.url === "https://example.org/" && elem("formats").hidden, "Page quality goes to desktop once");
+delete session["tab-1"];
 
 // Two photos beneath an overlay, including a pointer-events:none image.
 const { document: doc } = parseHTML(
@@ -245,8 +426,9 @@ const events = { addEventListener: (key, fn) => listeners[key] = fn };
 events.top = events;
 let onTopMessage, hideCallback, mediaEntries = [];
 const sentItems = [];
+let changeOverlay;
 const overlayApi = {
-  storage: { local: { get: async () => ({}) }, onChanged: noop },
+  storage: { local: { get: async () => local }, onChanged: {addListener(fn) { changeOverlay = fn; }} },
   runtime: {
     id: api.runtime.id,
     onMessage: {
@@ -316,6 +498,24 @@ installOverlay(
     } }) };
   },
 );
+await Promise.resolve();
+const updateTop = changeOverlay;
+const anchorClick = { isTrusted: true, altKey: true, composedPath: () => [{ localName: "a", href: big.url }] };
+const oldSend = overlayApi.runtime.sendMessage;
+const clicks = [];
+overlayApi.runtime.sendMessage = async (m) => clicks.push(m);
+listeners.click({ ...anchorClick, isTrusted: false });
+listeners.click({ ...anchorClick, altKey: false });
+listeners.click(anchorClick);
+expect(clicks.length === 1 && clicks[0].action === "browserLink" && clicks[0].url === big.url, "Only real Alt links");
+overlayApi.runtime.sendMessage = oldSend;
+local.excludedSites = [pageLocation.hostname];
+await updateTop({excludedSites: {}}, "local");
+let excludedScan;
+onTopMessage({action: "scan"}, {id: "sudm"}, (entries) => excludedScan = entries);
+expect(excludedScan?.length === 0, "Disabled page has no DOM entries");
+local.excludedSites = [];
+await updateTop({excludedSites: {}}, "local");
 function hover(x, y = 200) {
   listeners.pointermove({ isTrusted: true, clientX: x, clientY: y, composedPath: () => [cover] });
   raf();
@@ -441,7 +641,8 @@ installOverlay(
   { href: "https://player.example.org/embed/movie" },
   () => {},
 );
-async function overPlayer(x = 750, y = 24) {
+  await Promise.resolve();
+  async function overPlayer(x = 750, y = 24) {
   childMove({ isTrusted: true, clientX: x, clientY: y, composedPath: () => [video] });
   childRaf();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -457,7 +658,7 @@ listeners.mousemove({ isTrusted: true, composedPath: () => [host] });
 expect(!hideCallback && raised, "Can cross the gap to the parent toolbar");
 await root.querySelector("#more").onclick({ isTrusted: true });
 expect(
-  root.querySelector("section button").textContent.includes("movie.mp4"),
+  root.querySelector("section .choice button").textContent.includes("movie.mp4"),
   "Parent menu uses embedded source",
 );
 await root.querySelector("#more").onclick({ isTrusted: true });
@@ -765,4 +966,53 @@ hideCallback();
 pageLocation.href = "https://nottiktok.com/video/123";
 clip.src = "https://example.org/current.mp4?wm=1";
 expect((await openVideoMenu())[0].title === "current.mp4", "Unrelated sites keep the hovered item first");
-console.log("Extension, filenames, download takeover, fallback and hover checks passed");
+status = 200;
+actions.length = 0;
+overlayApi.runtime.sendMessage = (m) => new Promise((resolve) =>
+  onWorkerMessage(m, {id: api.runtime.id, tab:{id:4}}, resolve));
+await root.querySelector("#quality").onclick({isTrusted:true});
+expect(actions.join() === "formats" && body.url === clip.src, "Inspect the hovered source");
+status = 202;
+root.querySelectorAll(".formats button")[1].onclick({isTrusted:true});
+await settle();
+expect(actions.join() === "formats,prompt" && body.mode === "media" && body.output === "mp3" &&
+  body.url === clip.src && body.size === 0, "Overlay audio selection");
+clip.paused = false;
+clip.readyState = 3;
+clip.videoHeight = 720;
+clip.duration = Infinity;
+const childSource = doc.createElement("source");
+childSource.src = alternate.url;
+clip.append(childSource);
+let scanned;
+onTopMessage({action:"scan"}, {id:"sudm"}, (list) => scanned = list);
+const scannedVideo = scanned.find((e) => e.url === clip.src);
+expect(scannedVideo.playing && scannedVideo.details.join() === "720p,Trực tiếp" &&
+  scanned.some((e) => e.url === alternate.url && e.group === scannedVideo.group), "Actual video scan and sibling sources");
+const canvasCreate = doc.createElement;
+let denied = false;
+doc.createElement = (tag) => tag !== "canvas" ? canvasCreate(tag) : {
+  getContext: () => ({ drawImage() {} }),
+  toDataURL: () => {
+    if (denied) throw new Error("Cross origin frame");
+    return "data:image/jpeg;base64,AA==";
+  },
+};
+for (let i = 0; i < 125; i++) {
+  const photo = doc.createElement("img");
+  photo.src = "https://example.org/picture-" + i + ".jpg";
+  photo.getBoundingClientRect = bounds(0);
+  doc.body.prepend(photo);
+}
+const preloaded = doc.createElement("video");
+preloaded.paused = true;
+preloaded.src = "https://example.org/next.mp4";
+doc.body.prepend(preloaded);
+clip.videoWidth = 1280;
+onTopMessage({action:"scan"}, {id:"sudm"}, (list) => scanned = list);
+expect(scanned.length === 120 && scanned[0].url === clip.src && scanned[0].thumbnail?.startsWith("data:image/jpeg"),
+  "Playing video and local thumbnail survive a large gallery and preloaded video");
+denied = true;
+onTopMessage({action:"scan"}, {id:"sudm"}, (list) => scanned = list);
+expect(scanned[0].playing && !scanned[0].thumbnail, "Cross-origin frame keeps playable source without thumbnail");
+console.log("Extension, filenames, download takeover, fallback, hover and media format checks passed");

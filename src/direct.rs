@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod bench;
 mod ranges;
+mod recovery;
+pub(crate) use recovery::{relocate, retry_delay};
 mod transfer;
 use crate::manager::{Job, Shared, clean_name, filename, parse_url, update};
 use anyhow::{Context, Result, ensure};
@@ -141,6 +143,11 @@ fn valid_range(h: &HeaderMap, first: u64, end: u64, total: u64) -> bool {
         && end <= total
         && header(h, CONTENT_RANGE) == format!("bytes {first}-{}/{total}", end - 1)
 }
+fn probe_size(h: &HeaderMap) -> Option<u64> {
+    let (_, total) = header(h, CONTENT_RANGE).split_once('/')?;
+    let size = total.parse::<u64>().ok()?;
+    valid_range(h, 0, size.min(2), size).then_some(size)
+}
 #[derive(Debug)]
 pub struct MediaPage;
 impl std::fmt::Display for MediaPage {
@@ -172,24 +179,23 @@ pub fn inspect(input: &crate::manager::Input, ipv4: bool) -> Result<crate::previ
         return Err(MediaPage.into());
     }
     let size = match r.status() {
-        StatusCode::PARTIAL_CONTENT => header(r.headers(), CONTENT_RANGE)
-            .strip_prefix("bytes 0-1/")
-            .and_then(|n| n.parse().ok()),
+        StatusCode::PARTIAL_CONTENT => probe_size(r.headers()),
         StatusCode::OK => r.content_length(),
         _ => None,
     };
     Ok(crate::preview::Info {
         name: response_name(&r, input.suggested(&url)),
+        resumable: Some(
+            r.status() == StatusCode::PARTIAL_CONTENT
+                && !validator(r.headers()).is_empty()
+                && size.is_some(),
+        ),
         size,
         ..Default::default()
     })
 }
 fn check_response(r: &Response) -> Result<()> {
-    ensure!(
-        r.status().is_success(),
-        "Máy chủ trả về HTTP {}",
-        r.status()
-    );
+    recovery::status(r.status(), r.headers())?;
     ensure!(
         matches!(header(r.headers(), CONTENT_ENCODING), "" | "identity"),
         "Máy chủ trả dữ liệu nén không hỗ trợ"
@@ -225,7 +231,7 @@ fn copy_body(
     index: usize,
 ) -> Result<()> {
     transfer::copy(
-        body,
+        j.paced(body),
         &mut out,
         limit,
         || j.check(),
@@ -242,7 +248,7 @@ fn copy_body(
 fn piece(c: &Client, ranges: &Ranges, i: usize, j: &Job) -> Result<()> {
     let p = &ranges.plan;
     let (start, end) = p.bounds(i);
-    for retry in 0..=3 {
+    for retry in 0..=2 {
         j.check()?;
         let offset = start + ranges.len(i);
         ensure!(offset < end, "Phần tải vượt kích thước");
@@ -271,18 +277,24 @@ fn piece(c: &Client, ranges: &Ranges, i: usize, j: &Job) -> Result<()> {
                 "Tệp đã thay đổi"
             );
             transfer::copy(
-                r,
+                j.paced(r),
                 ranges.writer(i)?,
                 Some(end - offset),
                 || j.check(),
                 |n| ranges.advance(i, n),
             )
         })();
-        if result.is_ok() || retry == 3 || (p.tag.is_empty() && ranges.len(i) > 0) {
+        if !result.as_ref().is_err_and(|e| recovery::quick_retry(e))
+            || retry == 2
+            || (p.tag.is_empty() && ranges.len(i) > 0)
+        {
             return result;
         }
         j.check()?;
-        thread::sleep(Duration::from_millis(300 << retry));
+        for _ in 0..(3 << retry) {
+            thread::sleep(Duration::from_millis(100));
+            j.check()?;
+        }
     }
     unreachable!()
 }
@@ -318,6 +330,7 @@ fn download_ranges(
         x.lanes = workers;
         x.parts = parts;
         x.total = plan.size;
+        x.resumable = Some(!plan.tag.is_empty());
         x.bytes = initial;
         x.reset_speed();
     });
@@ -357,22 +370,23 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         builder = builder.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
     }
     let client = builder
-        .user_agent("SuDM/0.1 (Windows x64)")
+        .user_agent("SuDM/0.2 (Windows x64)")
         .connect_timeout(Duration::from_secs(12))
+        // The blocking client also applies this timeout to each stalled body read.
         .timeout(Duration::from_secs(30))
         .build()?;
-    let url = parse_url(&j.url)?;
+    let url = parse_url(j.replacement.as_deref().unwrap_or(&j.url))?;
     let mut probe = client
         .get(url.clone())
         .header(RANGE, "bytes=0-1")
         .send()
         .map_err(|e| e.without_url())?;
-    let size = header(probe.headers(), CONTENT_RANGE)
-        .strip_prefix("bytes 0-1/")
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|s| *s > 0);
-    if probe.status() != StatusCode::PARTIAL_CONTENT || size.is_none() {
-        if probe.status() != StatusCode::OK {
+    let size = probe_size(probe.headers());
+    if probe.status() != StatusCode::PARTIAL_CONTENT {
+        if matches!(
+            probe.status(),
+            StatusCode::RANGE_NOT_SATISFIABLE | StatusCode::BAD_REQUEST
+        ) {
             probe = client.get(url).send().map_err(|e| e.without_url())?;
         }
         check_response(&probe)?;
@@ -382,7 +396,20 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         );
         let n = name(&probe, j);
         let size = probe.content_length();
+        let mut job = j.clone();
+        if job.replacement.is_some() {
+            recovery::validate_change(&job, None, None)?;
+        }
+        ensure!(
+            !(j.retries > 0 && j.resumable == Some(true) && j.bytes > 0),
+            "Máy chủ không còn hỗ trợ tải tiếp. Đã dừng thử lại và giữ phần tải dở."
+        );
+        if let Some(size) = size {
+            crate::space::check(j, &n, size, 0)?;
+        }
+        recovery::commit_link(m, &mut job)?;
         update(m, j, |x| {
+            x.resumable = Some(false);
             x.lanes = 1;
             x.parts = vec![crate::manager::Part {
                 size: size.unwrap_or_default(),
@@ -399,12 +426,35 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
     }
     check_response(&probe)?;
     let n = name(&probe, j);
-    let size = size.unwrap();
+    let size = size.context("Máy chủ trả phạm vi kiểm tra không hợp lệ")?;
+    ensure!(
+        probe.content_length().is_none_or(|len| len == size.min(2)),
+        "Phản hồi kiểm tra phạm vi không hợp lệ"
+    );
     let tag = validator(probe.headers());
     drop(probe);
-    let ranges = Ranges::open(&j.work(), size, tag, lanes, || j.check())?;
-    let file = download_ranges(m, j, lanes, &n, ranges, |ranges, i| {
-        piece(&client, ranges, i, j)
+    let mut job = j.clone();
+    let saved = Ranges::saved(&j.work())?;
+    if j.replacement.is_some() {
+        recovery::validate_change(j, saved.as_ref(), Some((size, &tag)))?;
+        if let Some(old) = &saved {
+            recovery::verify_change(&client, j, old)?;
+        }
+    }
+    let saved = saved.filter(|s| s.plan.tag == tag && s.plan.size == size);
+    ensure!(
+        j.retries == 0 || j.resumable != Some(true) || j.bytes == 0 || saved.is_some(),
+        "Dữ liệu nguồn thay đổi. Đã dừng thử lại và giữ phần tải dở."
+    );
+    let existing = saved.as_ref().map_or(0, |r| r.snapshot().iter().sum());
+    crate::space::check(j, &n, size, existing)?;
+    recovery::commit_link(m, &mut job)?;
+    let ranges = match saved {
+        Some(r) => r,
+        None => Ranges::open(&j.work(), size, tag, lanes, || j.check())?,
+    };
+    let file = download_ranges(m, &job, lanes, &n, ranges, |ranges, i| {
+        piece(&client, ranges, i, &job)
     })?;
     Ok((file, n))
 }
@@ -450,6 +500,15 @@ mod tests {
     #[test]
     fn invalid_ranges() {
         let mut h = HeaderMap::new();
+        for (range, expected) in [
+            ("bytes 0-0/1", Some(1)),
+            ("bytes 0-1/1", None),
+            ("bytes 1-2/5", None),
+            ("bytes 0-1/343", Some(343)),
+        ] {
+            h.insert(CONTENT_RANGE, HeaderValue::from_static(range));
+            assert_eq!(probe_size(&h), expected);
+        }
         h.insert(CONTENT_RANGE, HeaderValue::from_static("bytes 20-29/80"));
         assert!(valid_range(&h, 20, 30, 80));
         assert!(!valid_range(&h, 19, 30, 80));

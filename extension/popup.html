@@ -1,18 +1,70 @@
-<!doctype html><html lang="vi"><head><meta charset="utf-8"><link rel="stylesheet" href="popup.css"></head>
-<body><header><img src="su48.png" width="34" height="34"><div><b>SuDM</b><small id="status">Đang kết nối…</small></div>
-<button id="refresh" title="Quét lại"></button><button id="config" title="Thiết lập ghép nối"></button></header>
-<section id="mismatch" hidden>
-<div id="versions"></div>
-<p>Nếu tải lại vẫn lệch phiên bản, mở Tiện ích trình duyệt trong SuDM và nạp đúng thư mục extension.</p>
-<button id="reload">Tải lại tiện ích</button>
-</section>
-<section id="settings" hidden>
-<label>Mã ghép nối từ SuDM → Tiện ích trình duyệt</label>
-<form><input type="password" id="code" placeholder="Dán mã ghép nối" autocomplete="off" required maxlength="32"><button class="gold">Kết nối</button></form>
-<label class="toggle"><input type="checkbox" id="overlay">Hiện nút tải khi trỏ vào video và ảnh</label>
-<label class="toggle"><input type="checkbox" id="intercept">Dùng hộp thoại SuDM khi tải trong trình duyệt</label>
-</section>
-<button class="gold" id="page">Tải video từ trang này</button>
-<nav id="tabs"></nav><div id="entries"></div>
-<footer id="note">Chỉ tải nội dung bạn có quyền sử dụng.</footer>
-<script src="icons.js"></script><script src="detect.js"></script><script src="popup.js"></script></body></html>
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Su Download Manager</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="su48.png" width="36" height="36" alt="">
+    <div><b>Su Download Manager</b><small id="status" role="status">Đang kết nối…</small></div>
+    <button id="refresh" title="Quét lại" aria-label="Quét lại"></button>
+    <button id="config" title="Cài đặt" aria-label="Cài đặt" aria-expanded="false"></button>
+  </header>
+  <section id="offline" class="line" hidden>
+    <span id="reason"></span>
+    <button id="retry">Thử lại</button>
+  </section>
+  <section id="mismatch" hidden>
+    <div id="versions"></div>
+    <p>Nếu phiên bản vẫn khác nhau, nạp đúng thư mục extension từ SuDM.</p>
+    <button id="reload">Tải lại tiện ích</button>
+  </section>
+  <section id="settings" hidden>
+    <label for="code">Mã ghép nối từ SuDM → Tiện ích trình duyệt</label>
+    <form id="pair">
+      <input type="password" id="code" placeholder="Dán mã ghép nối" autocomplete="off" required maxlength="32">
+      <button class="gold">Kết nối</button>
+    </form>
+    <form id="filters">
+      <b>Bộ lọc bắt lượt tải</b>
+      <label class="line">Bỏ qua tệp nhỏ hơn (MB)
+        <input id="minMB" type="number" min="0" max="1048576" step="any" required>
+      </label>
+      <label>Để trình duyệt tải<input type="text" id="skipTypes" maxlength="512" placeholder="Ví dụ  json, txt, svg"></label>
+      <label>Vẫn bắt dù tệp nhỏ<input type="text" id="forceTypes" maxlength="512" placeholder="Ví dụ  zip, rar, iso"></label>
+      <p>Nhập đuôi tệp cách nhau bằng dấu phẩy. Tệp chưa rõ dung lượng vẫn được bắt. Chọn 0 để bỏ giới hạn.</p>
+      <button class="gold">Lưu bộ lọc</button>
+    </form>
+  </section>
+  <main id="media" hidden>
+    <div class="line">
+      <button class="gold" id="page"></button>
+      <button id="quality" title="Chất lượng và âm thanh từ trang" aria-label="Chất lượng và âm thanh từ trang">Chất lượng</button>
+    </div>
+    <section id="formats" hidden>
+      <div class="line"><b id="source"></b><button id="closeFormats" aria-label="Đóng"></button></div>
+      <div id="choices" aria-live="polite"></div>
+    </section>
+    <div id="sources">
+    <nav id="tabs" aria-label="Loại nội dung"></nav>
+    <div id="selection" class="line">
+      <label><input id="all" type="checkbox">Chọn tất cả</label>
+      <button id="clearSelection" hidden>Bỏ chọn</button>
+      <button id="batch" disabled>Gửi đến SuDM</button>
+    </div>
+    <div id="entries"></div>
+    </div>
+  </main>
+  <section id="quick">
+    <label class="line">Bắt lượt tải từ trình duyệt<input type="checkbox" role="switch" id="intercept"></label>
+    <label class="line">Hiện nút tải nổi<input type="checkbox" role="switch" id="overlay"></label>
+    <label class="line" id="siteRow" hidden><span>Dùng SuDM trên <strong id="host"></strong></span><input type="checkbox" role="switch" id="site"></label>
+  </section>
+  <footer id="note" role="status">Giữ Alt khi nhấp vào liên kết để tải bằng trình duyệt.</footer>
+  <script src="icons.js"></script>
+  <script src="detect.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

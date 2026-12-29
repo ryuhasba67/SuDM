@@ -18,7 +18,7 @@ pub fn defaults() -> Vec<Category> {
     [
         ("Tài liệu", "Documents", "pdf, doc, docx, xls, xlsx, ppt, pptx, csv, txt, epub, md, rtf, odt", [126, 197, 160]),
         ("Tệp nén", "Compressed", "zip, rar, 7z, gz, tar, tgz, bz, bz2, xz, zst", [133, 171, 237]),
-        ("Âm thanh", "Music", "mp3, wav, flac, m4a, ogg, opus, aac, wma, aiff", [230, 185, 122]),
+        ("Âm thanh", "Music", "mp3, wav, flac, m4a, ogg, opus, aac, wma, aiff, mka", [230, 185, 122]),
         ("Video", "Video", "mp4, webm, mkv, avi, mov, m4v, flv, ts, mpg, mpeg, wmv, ogv, m3u8, mpd", [188, 159, 239]),
         ("Chương trình", "Programs", "exe, msi, msix, appx, apk, dmg, deb, rpm, iso, pkg", [94, 201, 195]),
         (

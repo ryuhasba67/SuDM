@@ -15,10 +15,16 @@ use winit::{
     dpi::{LogicalSize, PhysicalPosition},
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    window::{Icon, Theme, Window, WindowId},
+    window::{Icon, Theme, Window, WindowId, WindowLevel},
 };
 
 pub const MARK: &[u8] = include_bytes!("../assets/su.rgba");
+
+enum View {
+    Main,
+    Browser,
+    Mini,
+}
 
 struct WindowState {
     win: Arc<Window>,
@@ -31,22 +37,26 @@ fn native_error(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow!("Lỗi hiển thị Windows · {e}")
 }
 impl WindowState {
-    fn new(events: &ActiveEventLoop, ctx: &Context, popup: bool) -> Result<Self> {
+    fn new(events: &ActiveEventLoop, ctx: &Context, view: View) -> Result<Self> {
         let icon = Icon::from_rgba(MARK.to_vec(), 64, 64)?;
         let attributes = Window::default_attributes()
             .with_title("Su Download Manager")
             .with_window_icon(Some(icon))
             .with_theme(Some(Theme::Dark))
             .with_visible(false);
-        let attributes = if popup {
-            attributes
+        let attributes = match view {
+            View::Mini => attributes
+                .with_title("SuDM · Thu gọn")
+                .with_window_level(WindowLevel::AlwaysOnTop)
+                .with_inner_size(LogicalSize::new(348., 92.))
+                .with_resizable(false),
+            View::Browser => attributes
                 .with_title("SuDM · Tải xuống từ trình duyệt")
                 .with_inner_size(LogicalSize::new(568., 490.))
-                .with_resizable(false)
-        } else {
-            attributes
+                .with_resizable(false),
+            View::Main => attributes
                 .with_inner_size(LogicalSize::new(1160., 740.))
-                .with_min_inner_size(LogicalSize::new(880., 565.))
+                .with_min_inner_size(LogicalSize::new(880., 565.)),
         };
         let win = Arc::new(events.create_window(attributes)?);
         let input = egui_winit::State::new(
@@ -67,7 +77,7 @@ impl WindowState {
             renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra).with_caching(true),
         })
     }
-    fn paint(&mut self, ctx: &Context, app: &mut Desktop) -> Result<Duration> {
+    fn paint(&mut self, ctx: &Context, frame: impl FnMut(&mut egui::Ui)) -> Result<Duration> {
         let size = self.win.inner_size();
         let (Some(w), Some(h)) = (
             std::num::NonZeroU32::new(size.width),
@@ -82,7 +92,7 @@ impl WindowState {
             &self.win,
             false,
         );
-        let mut out = ctx.run_ui(raw, |ui| app.frame(ui));
+        let mut out = ctx.run_ui(raw, frame);
         self.input
             .handle_platform_output(&self.win, out.platform_output);
         let delay = out
@@ -119,7 +129,7 @@ impl BrowserDialog {
         let ctx = Context::default();
         let mut app = Desktop::new(&ctx, manager, true);
         app.standalone = true;
-        let window = WindowState::new(events, &ctx, true)?;
+        let window = WindowState::new(events, &ctx, View::Browser)?;
         let mut dialog = Self { ctx, app, window };
         dialog.paint()?;
         dialog.paint()?;
@@ -143,7 +153,7 @@ impl BrowserDialog {
                 (monitor.size().height as f32 / self.window.win.scale_factor() as f32 - 100.)
                     .clamp(290., 660.);
         }
-        let delay = self.window.paint(&self.ctx, &mut self.app)?;
+        let delay = self.window.paint(&self.ctx, |ui| self.app.frame(ui))?;
         let win = &self.window.win;
         let scale = win.scale_factor();
         let height = self.app.dialog_height.clamp(240., self.app.dialog_max) as f64;
@@ -175,13 +185,69 @@ struct Host {
     tray: Option<Tray>,
     window: Option<WindowState>,
     popup: Option<BrowserDialog>,
+    mini: Option<(Context, WindowState)>,
+    showing_power: bool,
     due: Instant,
     failed: Option<anyhow::Error>,
 }
 impl Host {
+    fn show_mini(&mut self, events: &ActiveEventLoop) -> Result<()> {
+        if self.mini.is_none() {
+            let ctx = Context::default();
+            Desktop::fonts(&ctx);
+            let mut state = WindowState::new(events, &ctx, View::Mini)?;
+            state.paint(&ctx, |ui| {
+                self.app.mini_frame(ui);
+            })?;
+            self.mini = Some((ctx, state));
+        }
+        if let Some((_, state)) = &self.mini {
+            state.win.set_visible(true);
+            state.win.set_minimized(false);
+            state.win.request_redraw();
+            if let Some(main) = &self.window {
+                main.win.set_minimized(true);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_power(&mut self) {
+        let mut m = self.app.manager.lock().unwrap();
+        if m.finished_action().is_none() {
+            self.showing_power = false;
+            return;
+        }
+        if !self.showing_power {
+            self.showing_power = true;
+            self.mini = None;
+            drop(m);
+            self.show();
+            if let Some(main) = &self.window {
+                shell::foreground(&main.win);
+            }
+            return;
+        }
+        if self
+            .window
+            .as_ref()
+            .is_none_or(|w| w.win.is_visible() == Some(false) || w.win.is_minimized() == Some(true))
+        {
+            m.power = Default::default();
+            return;
+        }
+        if let Some(action) = m.take_due(Instant::now()) {
+            drop(m);
+            if let Err(e) = shell::finish(action) {
+                self.app.manager.lock().unwrap().warning =
+                    format!("Windows không thể thực hiện «{}» · {e}", action.label());
+            }
+        }
+    }
+
     fn render(&mut self, events: &ActiveEventLoop) {
         if let Some(state) = &mut self.window {
-            match state.paint(&self.ctx, &mut self.app) {
+            match state.paint(&self.ctx, |ui| self.app.frame(ui)) {
                 Ok(delay) => self.due = self.due.min(Instant::now() + delay),
                 Err(e) => {
                     self.failed = Some(e);
@@ -214,6 +280,7 @@ impl Host {
         state.win.set_visible(false);
     }
     fn exit(&mut self) {
+        self.mini = None;
         self.popup = None;
         self.tray = None;
         self.app.close();
@@ -248,7 +315,7 @@ impl ApplicationHandler for Host {
         if self.window.is_some() {
             return;
         }
-        match WindowState::new(events, &self.ctx, false) {
+        match WindowState::new(events, &self.ctx, View::Main) {
             Ok(state) => {
                 self.window = Some(state);
                 self.render(events);
@@ -267,6 +334,33 @@ impl ApplicationHandler for Host {
         }
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if let Some((ctx, state)) = &mut self.mini
+            && state.win.id() == id
+        {
+            let mut restore = false;
+            match event {
+                WindowEvent::CloseRequested => restore = true,
+                WindowEvent::RedrawRequested => {
+                    match state.paint(ctx, |ui| restore |= self.app.mini_frame(ui)) {
+                        Ok(delay) => self.due = self.due.min(Instant::now() + delay),
+                        Err(e) => {
+                            self.app.manager.lock().unwrap().warning = e.to_string();
+                            restore = true;
+                        }
+                    }
+                }
+                _ => {
+                    if state.input.on_window_event(&state.win, &event).repaint {
+                        state.win.request_redraw();
+                    }
+                }
+            }
+            if restore {
+                self.mini = None;
+                self.show();
+            }
+            return;
+        }
         if let Some(dialog) = &mut self.popup
             && dialog.window.win.id() == id
         {
@@ -307,6 +401,9 @@ impl ApplicationHandler for Host {
         }
         match event {
             WindowEvent::CloseRequested => {
+                if self.showing_power {
+                    self.app.manager.lock().unwrap().power = Default::default();
+                }
                 let tray = self.app.manager.lock().unwrap().settings.close_to_tray;
                 if tray { self.hide() } else { self.exit() }
             }
@@ -326,6 +423,13 @@ impl ApplicationHandler for Host {
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if !self.app.exiting {
+            if std::mem::take(&mut self.app.open_mini)
+                && let Err(e) = self.show_mini(events)
+            {
+                self.app.manager.lock().unwrap().warning =
+                    format!("Không mở được cửa sổ thu gọn · {e}");
+            }
+            self.check_power();
             let (restart, focus) = {
                 let mut m = self.app.manager.lock().unwrap();
                 let blocked = self.popup.is_some() || m.update_blocked();
@@ -390,6 +494,9 @@ impl ApplicationHandler for Host {
             if let Some(dialog) = &self.popup {
                 dialog.window.win.request_redraw()
             }
+            if let Some((_, mini)) = &self.mini {
+                mini.win.request_redraw();
+            }
             self.due = Instant::now() + Duration::from_millis(350);
         }
         events.set_control_flow(ControlFlow::WaitUntil(self.due));
@@ -411,6 +518,8 @@ pub fn run(manager: Shared, online: bool) -> Result<()> {
         tray: None,
         window: None,
         popup: None,
+        mini: None,
+        showing_power: false,
         due: Instant::now(),
         failed: None,
     };

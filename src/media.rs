@@ -1,5 +1,7 @@
 use crate::manager::{Job, Shared, clean_name, on_domain, update};
+mod formats;
 use anyhow::{Context, Result, bail, ensure};
+pub use formats::{Output, formats};
 use std::{
     io::{BufRead, BufReader},
     os::windows::process::CommandExt,
@@ -104,6 +106,7 @@ fn command(
     ipv4: bool,
     quality: u32,
     prefer_unmarked: bool,
+    output: Output,
 ) -> Result<(Command, String)> {
     let bin = bin();
     ensure!(
@@ -116,7 +119,8 @@ fn command(
     }
     #[cfg(test)]
     if url.starts_with("file:") {
-        cmd.arg("--enable-file-urls");
+        // yt-dlp's native HLS downloader rejects local file fragments.
+        cmd.args(["--enable-file-urls", "--downloader", "m3u8:ffmpeg"]);
     }
     let url = reqwest::Url::parse(url)?;
     let prefer_unmarked = prefer_unmarked && (on_domain(&url, "tiktok.com") || douyin(&url));
@@ -128,7 +132,7 @@ fn command(
         "--encoding",
         "utf-8",
         "-f",
-        &video_format(quality, prefer_unmarked),
+        &output.selector(quality, prefer_unmarked),
     ]);
     if bin.join("ffmpeg.exe").exists() {
         cmd.arg("--ffmpeg-location").arg(&bin);
@@ -144,9 +148,32 @@ pub fn inspect(
     ipv4: bool,
     quality: u32,
     prefer_unmarked: bool,
+    output: Output,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<crate::preview::Info> {
-    let (mut cmd, url) = command(url, ipv4, quality, prefer_unmarked)?;
+    let (cmd, url) = command(url, ipv4, quality, prefer_unmarked, output)?;
+    let line = probe(
+        cmd,
+        &url,
+        "%(.{title,ext,filesize,filesize_approx,height})j",
+        cancel,
+    )?;
+    let mut info = video_info(&line)?;
+    if let Some(ext) = output.audio_extension() {
+        let mut name = PathBuf::from(&info.name);
+        name.set_extension(ext);
+        info.name = name.to_string_lossy().into_owned();
+        info.height = None;
+        info.size = None;
+    }
+    Ok(info)
+}
+fn probe(
+    mut cmd: Command,
+    url: &str,
+    template: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<String> {
     let mut child = cmd
         .args([
             "--simulate",
@@ -158,9 +185,9 @@ pub fn inspect(
             "--playlist-end",
             "1",
             "--print",
-            "%(.{title,ext,filesize,filesize_approx,height})j",
+            template,
             "--",
-            &url,
+            url,
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -188,7 +215,7 @@ pub fn inspect(
         .ok()
         .flatten()
         .context("Thiếu thông tin video")??;
-    video_info(&line)
+    Ok(line)
 }
 fn video_info(line: &str) -> Result<crate::preview::Info> {
     let info: serde_json::Value = serde_json::from_str(line)?;
@@ -198,6 +225,7 @@ fn video_info(line: &str) -> Result<crate::preview::Info> {
     let ext = info["ext"].as_str().unwrap_or("mp4");
     Ok(crate::preview::Info {
         name: clean_name(&format!("{title}.{ext}")),
+        resumable: None,
         media: true,
         size,
         estimate: exact.is_none(),
@@ -254,8 +282,15 @@ fn video_metadata_marks_estimates() {
     assert_eq!(video_info(r#"{"title":"Live"}"#).unwrap().size, None);
 }
 pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> {
-    let (mut cmd, url) = command(&j.url, j.ipv4, j.quality, j.prefer_unmarked)?;
+    let (mut cmd, url) = command(&j.url, j.ipv4, j.quality, j.prefer_unmarked, j.output)?;
     j.check()?;
+    let budget = j.reserve_stream(m);
+    let lanes = if budget.rate > 0 {
+        cmd.arg("--limit-rate").arg(budget.rate.to_string());
+        1
+    } else {
+        lanes
+    };
     cmd.current_dir(j.work())
         .arg("--no-simulate")
         .args(["--newline", "--progress", "--windows-filenames"])
@@ -297,7 +332,10 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
             {
                 title = clean_name(&name);
                 update(&manager, &job, |x| {
-                    x.set_name(format!("{title}.{}", clean_name(ext)))
+                    x.set_name(format!(
+                        "{title}.{}",
+                        clean_name(job.output.audio_extension().unwrap_or(ext))
+                    ))
                 });
             }
             if let Some(s) = line.strip_prefix("FILE|") {
@@ -361,6 +399,11 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         file.parent() == Some(j.work().canonicalize()?.as_path()) && file.is_file(),
         "Vị trí đầu ra không hợp lệ"
     );
+    let file = if j.output.audio_extension().is_some() {
+        formats::extract_audio(j, &file)?
+    } else {
+        file
+    };
     let ext = file.extension().and_then(|s| s.to_str()).unwrap_or("mp4");
     let name = format!("{}.{ext}", title.chars().take(110).collect::<String>());
     Ok((file, name))

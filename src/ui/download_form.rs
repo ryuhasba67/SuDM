@@ -97,6 +97,9 @@ impl Desktop {
         };
         input.url = self.url.trim().into();
         input.mode = ["auto", "direct", "media"][self.mode].into();
+        if self.mode == 1 {
+            input.output = Default::default();
+        }
         self.preview.refresh(&mut input, s);
         if self.preview.pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
@@ -283,7 +286,14 @@ impl Desktop {
         };
         let tip = match self.mode {
             _ if batch => "Áp dụng lựa chọn cho cả nhóm. Tự động sẽ xét riêng từng tệp.".into(),
+            _ if self.preview.info.resumable == Some(true) => {
+                "Tệp trực tiếp · Có thể tải tiếp nếu nguồn không thay đổi.".into()
+            }
+            _ if self.preview.info.resumable == Some(false) => {
+                "Tệp trực tiếp · Nguồn không hỗ trợ tải tiếp an toàn.".into()
+            }
             1 => "Lưu nguyên tệp ở đường dẫn này, không tìm video trong trang.".into(),
+            _ if inputs[0].output != crate::media::Output::Auto => inputs[0].output.label(),
             2 => format!("Tìm video trên trang và ghép hình với âm thanh, {quality}."),
             _ if self.preview.info.media => {
                 format!("Video trên web · Chọn {quality} và ghép âm thanh nếu cần.")
@@ -412,10 +422,15 @@ impl Desktop {
             });
         });
         ui.add_space(4.);
+        self.options.fields(ui);
         ui.separator();
         for input in &mut inputs {
+            self.options.apply(input);
             if batch && self.mode != 0 {
                 input.mode = ["auto", "direct", "media"][self.mode].into();
+                if self.mode == 1 {
+                    input.output = Default::default();
+                }
             }
             input.custom_folder = self.custom_folder.clone();
             input.lane_limit = Some(self.lane_limit);

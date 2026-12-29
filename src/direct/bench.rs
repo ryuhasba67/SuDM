@@ -20,6 +20,173 @@ impl Drop for Work {
 }
 
 #[test]
+fn recovery_status_and_delays() {
+    let mut hdr = HeaderMap::new();
+    let failure = |code, h: &HeaderMap| {
+        recovery::status(StatusCode::from_u16(code).unwrap(), h)
+            .unwrap_err()
+            .context("range")
+    };
+    for code in [401, 403, 404, 410, 412, 416, 501] {
+        assert!(retry_delay(&failure(code, &hdr), 0).is_none());
+    }
+    for code in [408, 425, 429, 500, 502, 503, 504] {
+        let err = failure(code, &hdr);
+        assert_eq!(retry_delay(&err, 0), Some(Duration::from_secs(3)));
+        assert!(!recovery::quick_retry(&err));
+        assert_eq!(retry_delay(&err, 6), None);
+    }
+    hdr.insert(RETRY_AFTER, HeaderValue::from_static("60"));
+    assert_eq!(
+        retry_delay(&failure(429, &hdr), 0),
+        Some(Duration::from_secs(60))
+    );
+    hdr.insert(RETRY_AFTER, HeaderValue::from_static("900"));
+    assert_eq!(retry_delay(&failure(503, &hdr), 0), None);
+    assert!(
+        retry_delay(
+            &std::io::Error::from(std::io::ErrorKind::InvalidData).into(),
+            0
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn relocate_partial_ranges_and_resume() -> Result<()> {
+    use crate::manager::{Input, Manager, Status};
+    let work = Work::new();
+    let target = Work(std::env::temp_dir().join(format!("sudm-relocate-{}", uuid::Uuid::new_v4())));
+    fs::create_dir(&target.0)?;
+    let queue = work.0.join("q.json");
+    let m = Manager::load(queue.clone())?;
+    let mut j = {
+        let mut q = m.lock().unwrap();
+        q.settings.folder = work.0.clone();
+        q.add(Input {
+            url: "https://example.org/big.zip".into(),
+            mode: "direct".into(),
+            ..Default::default()
+        })?;
+        q.jobs[0].status = Status::Paused;
+        let id = q.jobs[0].id.clone();
+        q.recover(&id, None, Some(target.0.clone()))?;
+        q.jobs[0].status = Status::Running;
+        q.jobs[0].clone()
+    };
+    let original = j.work();
+    fs::create_dir_all(&original)?;
+    let size = 2 * 1024 * 1024;
+    let r = Ranges::open(&original, size, "\"test\"".into(), 2, || Ok(()))?;
+    for (i, data) in [b"abc", b"xyz"].into_iter().enumerate() {
+        r.writer(i)?.write_all(data)?;
+        r.advance(i, 3);
+    }
+    r.checkpoint(&r.snapshot())?;
+    drop(r);
+    let mut candidate = j.clone();
+    let dest = target.0.join(original.file_name().unwrap());
+    fs::create_dir(&dest)?;
+    fs::write(dest.join("extra"), b"keep")?;
+    assert!(relocate(&m, &mut candidate, target.0.clone()).is_err());
+    assert_eq!(fs::read(dest.join("extra"))?, b"keep");
+    assert_eq!(Ranges::saved(&original)?.unwrap().snapshot(), [3, 3]);
+    let fresh = target.0.join("elsewhere");
+    relocate(&m, &mut j, fresh.clone())?;
+    assert!(!original.exists());
+    let loaded = Manager::load(queue)?.lock().unwrap().jobs[0].clone();
+    assert_eq!(loaded.folder, fresh);
+    let r = Ranges::saved(&loaded.work())?.unwrap();
+    assert_eq!(r.snapshot(), [3, 3]);
+    let data = fs::read(&r.path)?;
+    assert_eq!(&data[..3], b"abc");
+    assert_eq!(&data[1048576..1048579], b"xyz");
+    for remote in [
+        None,
+        Some((size, "")),
+        Some((size, "W/\"test\"")),
+        Some((size - 1, "\"test\"")),
+        Some((size, "\"another\"")),
+    ] {
+        assert!(recovery::validate_change(&loaded, Some(&r), remote).is_err());
+    }
+    recovery::validate_change(&loaded, Some(&r), Some((size, "\"test\"")))?;
+    assert_eq!(fs::read(&r.path)?, data);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Real HTTPS range replacement with a public crate"]
+fn https_refresh_link() -> Result<()> {
+    use crate::manager::{Input, Manager, Status};
+    use sha2::{Digest, Sha256};
+    let work = Work::new();
+    let queue = work.0.join("test.json");
+    let url = "https://static.crates.io/crates/windows/windows-0.62.2.crate";
+    let expired = format!("{url}?expired");
+    let m = Manager::load(queue.clone())?;
+    let j = {
+        let mut q = m.lock().unwrap();
+        q.settings.folder = work.0.clone();
+        q.add(Input {
+            url: expired.clone(),
+            mode: "direct".into(),
+            ..Default::default()
+        })?;
+        q.jobs[0].status = Status::Error;
+        q.jobs[0].clone()
+    };
+    fs::create_dir_all(j.work())?;
+    let mut reply = Client::new()
+        .get(url)
+        .header(RANGE, "bytes=0-131071")
+        .send()?;
+    let size: u64 = header(reply.headers(), CONTENT_RANGE)
+        .split_once('/')
+        .unwrap()
+        .1
+        .parse()?;
+    let tag = validator(reply.headers());
+    ensure!(tag.starts_with('"'), "Nguồn không trả ETag mạnh");
+    let parts = Ranges::open(&j.work(), size, tag, 4, || Ok(()))?;
+    let n = std::io::copy(&mut reply, &mut parts.writer(0)?)?;
+    assert_eq!(n, 131072);
+    parts.advance(0, n);
+    parts.checkpoint(&parts.snapshot())?;
+    drop(parts);
+    let refresh = || -> Result<Job> {
+        let mut q = m.lock().unwrap();
+        q.jobs[0].bytes = n;
+        q.jobs[0].status = Status::Error;
+        q.recover(&j.id, Some(url), None)?;
+        q.jobs[0].status = Status::Running;
+        Ok(q.jobs[0].clone())
+    };
+    let job = refresh()?;
+    let path = job.work().join("payload.part");
+    let first = fs::read(&path)?[0];
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)?
+        .write_all(&[first ^ 1])?;
+    let err = download(&m, &job, 4).unwrap_err();
+    assert!(err.to_string().contains("không khớp"), "{err}");
+    assert_eq!(m.lock().unwrap().jobs[0].url, expired);
+    assert_eq!(Ranges::saved(&j.work())?.unwrap().len(0), n);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)?
+        .write_all(&[first])?;
+    let (path, _) = download(&m, &refresh()?, 4)?;
+    assert_eq!(
+        format!("{:X}", Sha256::digest(fs::read(path)?)),
+        "527FADEE13E0C05939A6A05D5BD6EEC6CD2E3DBD648B9F8E447C6518133D8580"
+    );
+    assert_eq!(Manager::load(queue)?.lock().unwrap().jobs[0].url, url);
+    Ok(())
+}
+
+#[test]
 fn download_failure_checkpoints_only_written_bytes() -> Result<()> {
     use crate::manager::{Input, Manager};
     let work = Work::new();
@@ -312,4 +479,10 @@ fn large_ranges() -> Result<()> {
         measure(6_900_000_000, 16, legacy, 96 * 1024 * 1024)?;
     }
     Ok(())
+}
+
+#[test]
+#[ignore = "6.9 GB, 16 lanes, 96 MiB/s simulated, byte-for-byte verification"]
+fn large_direct() -> Result<()> {
+    measure(6_900_000_000, 16, false, 96 * 1024 * 1024)
 }

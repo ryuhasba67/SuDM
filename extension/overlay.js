@@ -1,6 +1,6 @@
 (() => {
   if (window.__sudmOverlayInstalled) return;
-  let current, hideTimer, locked = false, enabled = true;
+  let current, hideTimer, locked = false, enabled = false;
   let remote, relay, ticket = 0, overHost = false;
   const isPicture = (el) => el && !["video", "audio"].includes(el.localName);
   const dialogSelector = 'dialog[open],[role="dialog"],[aria-modal="true"]';
@@ -66,6 +66,8 @@
     .choice span,.choice small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
     .choice small{font-size:11px;font-weight:400;color:#bdbdbd}
     .choice[aria-current=true] span{color:var(--sudm-gold)}
+    .formats, #quality{width:100%;color:var(--sudm-gold);padding:7px;background:#2a251e;border-radius:6px}
+    .formats button{display:block;width:100%;text-align:left;padding:7px;white-space:normal;border-top:1px solid #ffffff16}
     #batch{position:sticky;bottom:0;width:100%;border-radius:6px;padding:8px;background:var(--sudm-gold);color:#201a0c}
     #batch:disabled{background:#303030;color:#aaa;cursor:default}
   `;
@@ -295,6 +297,28 @@
     }
     return item(src, classify(src) || (el?.tagName === "AUDIO" ? "Âm thanh" : "Video")) || page(el);
   }
+  function playing(el) {
+    return el?.localName === "video" && !el.paused && !el.ended && el.readyState >= 2;
+  }
+  function videoDetails(el) {
+    const tags = [];
+    if (el.videoHeight) tags.push(el.videoHeight + "p");
+    if (el.duration === Infinity) tags.push("Trực tiếp");
+    if (el.audioTracks?.length || el.webkitAudioDecodedByteCount > 0) tags.push("Có tiếng");
+    return tags;
+  }
+  function thumbnail(el) {
+    if (!el.videoWidth || !el.videoHeight || el.readyState < 2) return;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 96;
+      canvas.height = 54;
+      const scale = Math.max(96 / el.videoWidth, 54 / el.videoHeight);
+      const w = el.videoWidth * scale, h = el.videoHeight * scale;
+      canvas.getContext("2d").drawImage(el, (96 - w) / 2, (54 - h) / 2, w, h);
+      return canvas.toDataURL("image/jpeg", 0.75);
+    } catch { /* Cross-origin frames cannot be read. */ }
+  }
   async function douyinPlayback(entry) {
     const id = entry.url.match(/^https:\/\/www\.douyin\.com\/video\/(\d+)$/)?.[1];
     if (!id || location.origin !== "https://www.douyin.com") return [];
@@ -374,7 +398,7 @@
             sources.push({ url: "", filename: "Video Douyin " + entry.name });
             continue;
           }
-          sources.push(choices[0]);
+          sources.push(entry.output ? { ...choices[0], mode: "media", output: entry.output } : choices[0]);
         } else {
           sources.push(entry);
         }
@@ -412,12 +436,18 @@
       const meta = [
         entry.url === active?.url ? "Đang trỏ" : "",
         dimensions,
-        mediaSize(cached?.size),
+        entry.mode === "direct" && mediaSize(cached?.size),
+        playing(el) && "Đang phát",
         entry.name.match(/\.([a-z0-9]{2,5})$/i)?.[1].toUpperCase(),
       ].filter(Boolean);
       choices.set(entry.url, { entry, filename: cached?.filename || entry.filename, meta });
     }
     if (!picture) add(active, current);
+    if (!remote && current.localName === "video") {
+      for (const child of current.querySelectorAll("source[src]")) {
+        add(item(child.src, classify(child.src) || "Video"));
+      }
+    }
     if (!remote) {
       const post = current.closest(postSelector);
       const dialog = current.closest(dialogSelector);
@@ -486,6 +516,23 @@
     choices = videoMenuOrder(choices);
     menu.replaceChildren();
     if (hint) make("div", menu).textContent = hint;
+    const target = choices.find((choice) => choice.meta[0] === "Đang trỏ")?.entry || choices[0]?.entry;
+    if (target && target.kind !== "Ảnh") {
+      const quality = make("button", menu, "quality");
+      quality.type = "button";
+      quality.textContent = "Chất lượng và âm thanh";
+      quality.onclick = async (event) => {
+        if (!event.isTrusted || !current?.isConnected || locked) return;
+        const panel = document.createElement("div");
+        panel.className = "formats";
+        quality.replaceWith(panel);
+        const request = menuRequest;
+        await showFormats(panel, target, (entry) => {
+          if (request === menuRequest && current?.isConnected && !menu.hidden) download([entry]);
+        });
+        if (request === menuRequest && !menu.hidden) place();
+      };
+    }
     if (!choices.length) menu.textContent = "Chưa tìm thấy nguồn. Hãy mở riêng video rồi thử lại.";
     const counts = new Map();
     const checks = [];
@@ -784,16 +831,26 @@
     if (!locked && !remote && menu.hidden) hide();
   });
 
-  chrome.storage.local.get("overlay").then((v) => {
-    enabled = v.overlay !== false;
+  let excluded = false;
+  const parents = location.ancestorOrigins;
+  const topHost = siteHost(parents?.length ? parents[parents.length - 1] : location.href);
+  async function preferences() {
+    const { overlay, excludedSites } = await chrome.storage.local.get(["overlay", "excludedSites"]);
+    excluded = excludedSites?.includes(topHost) || false;
+    enabled = overlay !== false && !excluded;
+    if (!enabled) reset();
+  }
+  preferences();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes.overlay || changes.excludedSites)) return preferences();
   });
-  chrome.storage.onChanged.addListener((changes) => {
-    if (changes.overlay) {
-      enabled = changes.overlay.newValue !== false;
-      if (!enabled) reset();
-    }
-  });
+  window.addEventListener("click", (event) => {
+    if (!event.isTrusted || !(event.altKey || excluded) || !chrome.runtime.id) return;
+    const link = event.composedPath().find((el) => el.localName === "a" && webUrl(el.href));
+    if (link) chrome.runtime.sendMessage({ action: "browserLink", url: link.href }).catch(() => {});
+  }, true);
   chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+    if (excluded) return respond(msg.action === "scan" ? [] : false);
     if (msg.action === "frameHover" || msg.action === "frameLeave") {
       if (sender.id !== chrome.runtime.id || window !== window.top || !msg.originFrame) return;
       if (msg.action === "frameLeave") {
@@ -823,11 +880,16 @@
     }
     if (msg.action !== "scan") return;
     const list = [];
-    for (
-      const el of document.querySelectorAll(
-        'video,audio,img,image,source,[role="img"],[style*="background-image"]',
-      )
-    ) {
+    const players = [...document.querySelectorAll("video")];
+    const groups = new Map(players.map((el, i) => [el, i + 1]));
+    let thumbnails = 0;
+    const elements = [...document.querySelectorAll(
+      'video,audio,img,image,source,[role="img"],[style*="background-image"]',
+    )];
+    // A long gallery should never push the playing video beyond the scan limit.
+    const priority = (el) => playing(el) ? 0 : ["video", "audio", "source"].includes(el.localName) ? 1 : 2;
+    elements.sort((a, b) => priority(a) - priority(b));
+    for (const el of elements) {
       const picture = isPicture(el) && el.localName !== "source";
       if (picture) {
         const r = el.getBoundingClientRect();
@@ -835,12 +897,26 @@
           continue;
         }
       }
+      if (el.localName === "source" && !["audio", "video"].includes(el.parentElement?.localName)) continue;
       const src = source(el);
+      const player = el.localName === "video" ? el : el.parentElement;
       const entry = item(
         src,
-        classify(src) || (picture ? "Ảnh" : el.tagName === "AUDIO" ? "Âm thanh" : "Video"),
-      );
-      if (entry) list.push(entry);
+        classify(src) || (picture ? "Ảnh" : el.tagName === "AUDIO" || player?.localName === "audio" ? "Âm thanh" : "Video"),
+      ) || (el.localName === "video" && (players.length === 1 || social(el.closest("a[href]")?.href)) ? primary(el) : null);
+      if (!entry) continue;
+      if (groups.has(player)) {
+        entry.group = groups.get(player);
+        if (player === el) {
+          entry.playing = playing(el);
+          entry.details = videoDetails(el);
+          if (thumbnails < 6 && (entry.playing || players.length <= 6)) {
+            entry.thumbnail = thumbnail(el);
+            thumbnails++;
+          }
+        }
+      }
+      list.push(entry);
       if (list.length >= 120) break;
     }
     respond(list);

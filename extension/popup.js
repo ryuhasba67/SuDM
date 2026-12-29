@@ -1,124 +1,346 @@
 const $ = (id) => document.getElementById(id);
 const send = (msg) => chrome.runtime.sendMessage(msg);
-let tab, entries = [], active = "Tất cả";
+const hint = $("note").textContent;
+const selected = new Set(), sent = new Set();
+let tab, entries = [], active = "Tất cả", busy = false, pageSent = false;
+let checkId = 0, scanId = 0;
 function note(r) {
   $("note").className = r.ok ? "ok" : "warn";
   $("note").textContent = r.message;
 }
+function settings(open) {
+  $("settings").hidden = !open;
+  $("config").setAttribute("aria-expanded", String(open));
+  $("config").setAttribute("aria-label", open ? "Đóng cài đặt" : "Cài đặt");
+  $("config").innerHTML = icon(open ? "x" : "settings", 16);
+  $("media").hidden = open || !$("site").checked || !webUrl(tab?.url);
+}
+function disconnected(result) {
+  $("status").textContent = result.pairing ? "Cần ghép nối" : "Chưa kết nối";
+  $("status").className = "warn";
+  $("mismatch").hidden = true;
+  $("offline").hidden = false;
+  $("reason").textContent = result.message;
+  if (result.pairing) settings(true);
+}
 async function connect(token) {
-  const result = await send({ action: "check", token });
+  const id = ++checkId;
+  $("retry").disabled = true;
+  let result;
+  try {
+    result = await send({ action: "check", token });
+    if (id !== checkId) return;
+    if (!result?.ok) {
+      disconnected(result || { message: "Không nhận được phản hồi từ SuDM." });
+      if (token) settings(true);
+      return;
+    }
+    if (token) await chrome.storage.local.set({ token });
+  } catch {
+    if (id === checkId) disconnected({ message: "Không thể kết nối. Hãy tải lại tiện ích." });
+    return;
+  } finally {
+    if (id === checkId) $("retry").disabled = false;
+  }
+  if (id !== checkId) return;
   const version = chrome.runtime.getManifest().version;
   const desktop = /^SuDM (\d+\.\d+\.\d+)$/.exec(result.message)?.[1];
-  $("status").textContent = result.ok ? "Đã kết nối · Tiện ích " + version : result.message;
-  $("mismatch").hidden = !result.ok || desktop === version;
+  $("status").textContent = "Đã kết nối · Tiện ích " + version;
+  $("status").className = "ok";
+  $("offline").hidden = true;
+  if ($("note").className === "warn") {
+    $("note").className = "";
+    $("note").textContent = hint;
+  }
+  $("mismatch").hidden = desktop === version;
   $("versions").textContent = "SuDM " + (desktop || "bản cũ") + " · Tiện ích " + version;
-  $("settings").hidden = result.ok;
+  settings(false);
   if (token) {
-    note(result);
-    if (result.ok) {
-      await chrome.storage.local.set({ token });
-      $("code").value = "";
-    }
+    note({ ok: true, message: "Đã ghép nối với SuDM trên máy tính." });
+    $("code").value = "";
   }
 }
-async function submit(entry, button) {
-  button.disabled = true;
+function matches(entry, name) {
+  return name === "Tất cả" || name === entry.kind ||
+    (name === "Video" && ["Trang", "HLS", "DASH"].includes(entry.kind));
+}
+function visible() {
+  return entries.filter((e) => matches(e, active) && !sent.has(e.url));
+}
+function selection() {
+  const available = visible();
+  const count = available.filter((e) => selected.has(e.url)).length;
+  $("all").checked = count > 0 && count === available.length;
+  $("all").indeterminate = count > 0 && count < available.length;
+  $("all").disabled = busy || !available.length;
+  $("batch").disabled = busy || !selected.size;
+  $("batch").className = selected.size ? "gold" : "";
+  $("clearSelection").hidden = !selected.size;
+  $("clearSelection").disabled = busy;
+  $("batch").textContent = busy ? "Đang gửi…" : selected.size ? "Gửi " + selected.size + " mục" : "Gửi đến SuDM";
+}
+async function submit(items, page = false) {
+  if (busy || !items.length || !$("site").checked) return;
+  busy = true;
+  $("refresh").disabled = true;
+  $("site").disabled = true;
+  $("page").disabled = true;
+  render();
   try {
-    const res = await send({ action: "send", entry, tabId: tab.id });
-    note(res);
-    if (res.ok) button.innerHTML = icon("check");
-    else button.disabled = false;
+    const result = await send({ action: "send", entries: items, tabId: tab.id, sourcePage: tab.url });
+    if (result.offline || result.pairing) disconnected(result);
+    note(result.ok ? { ok: true, message: "Đã gửi đến SuDM. Xác nhận trong cửa sổ tải xuống." } : result);
+    if (result.ok) {
+      if (!$("offline").hidden) await connect();
+      if (page) {
+        pageSent = true;
+        $("page").innerHTML = icon("check") + "Đã gửi trang đến SuDM";
+      }
+      for (const e of items) {
+        if (page || e.output) continue;
+        sent.add(e.url);
+        selected.delete(e.url);
+      }
+      closeFormats();
+    }
   } catch {
-    button.disabled = false;
-    note({ message: "Không thể liên hệ SuDM" });
+    disconnected({ message: "Không thể liên hệ SuDM. Hãy mở ứng dụng rồi thử lại." });
+    note({ message: "Không thể liên hệ SuDM. Giữ Alt và nhấp lại liên kết để tải bằng trình duyệt." });
+  } finally {
+    busy = false;
+    $("refresh").disabled = false;
+    $("site").disabled = false;
+    $("page").disabled = pageSent || !webUrl(tab?.url);
+    render();
   }
+}
+function closeFormats() {
+  $("formats").hidden = true;
+  $("sources").hidden = false;
+  $("choices").replaceChildren();
+}
+function formats(entry) {
+  if (busy || !entry || !$("site").checked) return;
+  $("sources").hidden = true;
+  $("formats").hidden = false;
+  $("source").textContent = mediaLabel(entry, entries.indexOf(entry) + 1);
+  const panel = document.createElement("div");
+  $("choices").replaceChildren(panel);
+  showFormats(panel, entry, (choice) => submit([choice]), tab.id);
+}
+function choose(items, checked) {
+  const next = new Set(selected);
+  for (const entry of items) {
+    if (checked) next.add(entry.url);
+    else next.delete(entry.url);
+  }
+  if (next.size > 128) {
+    note({ message: "Mỗi lần gửi tối đa 128 mục. Hãy chia nhỏ danh sách." });
+    return false;
+  }
+  selected.clear();
+  for (const url of next) selected.add(url);
+  return true;
 }
 function render() {
   $("tabs").replaceChildren();
   $("entries").replaceChildren();
   for (const name of ["Tất cả", "Video", "Âm thanh", "Ảnh"]) {
     const b = document.createElement("button");
-    b.textContent = name;
+    b.textContent = name + " " + entries.filter((e) => matches(e, name)).length;
     b.className = active === name ? "on" : "";
+    b.setAttribute("aria-pressed", String(active === name));
     b.onclick = () => {
       active = name;
+      $("entries").scrollTop = 0;
       render();
     };
     $("tabs").append(b);
   }
   const counts = new Map();
   for (const entry of entries) {
-    if (
-      active !== "Tất cả" && active !== entry.kind &&
-      !(active === "Video" && ["HLS", "DASH"].includes(entry.kind))
-    ) continue;
-    const row = document.createElement("div");
-    row.className = "row";
-    row.innerHTML = icon(
-      entry.kind === "Ảnh" ? "image" : entry.kind === "Âm thanh" ? "file-music" : "film",
-      21,
-    );
-    const text = document.createElement("div"),
-      meta = document.createElement("small"),
-      b = document.createElement("button");
+    if (!matches(entry, active)) continue;
+    const row = document.createElement("div"), label = document.createElement("label");
+    row.className = entry.playing ? "row playing" : "row";
+    const box = document.createElement("input"), symbol = document.createElement("span");
+    box.type = "checkbox";
+    box.checked = selected.has(entry.url);
+    box.disabled = busy || sent.has(entry.url);
+    box.onchange = () => {
+      if (!choose([entry], box.checked)) box.checked = false;
+      selection();
+    };
+    symbol.innerHTML = icon(entry.kind === "Ảnh" ? "image" : entry.kind === "Âm thanh" ? "file-music" : "film");
+    if (entry.thumbnail?.startsWith("data:image/jpeg;base64,")) {
+      const img = document.createElement("img");
+      img.width = 48;
+      img.height = 27;
+      img.alt = "";
+      img.src = entry.thumbnail;
+      symbol.replaceChildren(img);
+    }
+    const text = document.createElement("div"), meta = document.createElement("small");
     const number = (counts.get(entry.kind) || 0) + 1;
     counts.set(entry.kind, number);
     text.textContent = mediaLabel(entry, number);
     text.title = entry.name;
-    meta.textContent = [new URL(entry.url).hostname, mediaSize(entry.size)].filter(Boolean).join(" · ");
+    const size = entry.mode === "direct" && entry.size > 0 ? mediaSize(entry.size) : "";
+    meta.textContent = [entry.playing && "Đang phát", entry.group && entry.variants > 1 && "Nhóm " + entry.group,
+      ...(entry.details || []), size, siteHost(entry.url)].filter(Boolean).join(" · ");
     text.append(meta);
-    b.innerHTML = icon("download", 16);
-    b.title = "Gửi đến SuDM";
-    b.onclick = () => submit(entry, b);
-    row.append(text, b);
+    label.append(box, symbol, text);
+    const b = document.createElement("button");
+    b.innerHTML = icon(sent.has(entry.url) ? "check" : "download", 16);
+    b.title = sent.has(entry.url) ? "Đã gửi" : "Gửi đến SuDM";
+    b.setAttribute("aria-label", b.title + " · " + mediaLabel(entry, number));
+    b.disabled = box.disabled;
+    b.onclick = () => submit([entry]);
+    row.append(label, b);
+    if (entry.kind !== "Ảnh") {
+      const pick = document.createElement("button");
+      pick.title = "Chất lượng và âm thanh";
+      pick.setAttribute("aria-label", pick.title + " · " + mediaLabel(entry, number));
+      pick.innerHTML = icon("settings", 16);
+      pick.onclick = () => formats(entry);
+      row.append(pick);
+    }
     $("entries").append(row);
   }
+  $("selection").hidden = !$("entries").childElementCount && !selected.size;
   if (!$("entries").childElementCount) {
-    $("entries").innerHTML =
-      "<p>Chưa thấy media phù hợp. Hãy phát video hoặc tải lại trang rồi quét lại.</p>";
+    $("entries").innerHTML = "<p>Chưa thấy nội dung phù hợp. Hãy phát video rồi quét lại.</p>";
   }
+  selection();
 }
 async function scan() {
-  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  $("page").disabled = !webUrl(tab?.url);
-  if (!tab) return;
+  const id = ++scanId;
+  const [current] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (id !== scanId) return;
+  if (current?.id !== tab?.id || current?.url !== tab?.url) {
+    selected.clear();
+    sent.clear();
+    pageSent = false;
+    active = "Tất cả";
+    entries = [];
+    $("page").innerHTML = icon("cloud-download") + "Tải video từ trang này";
+    closeFormats();
+    render();
+  }
+  tab = current;
+  const host = siteHost(tab?.url);
+  $("host").textContent = host;
+  $("siteRow").hidden = !host;
+  const { excludedSites = [] } = await chrome.storage.local.get("excludedSites");
+  if (id !== scanId) return;
+  $("site").checked = !excludedSites.includes(host);
+  $("media").hidden = !$("settings").hidden || !$("site").checked;
+  $("page").disabled = pageSent || !host;
+  if (!$("site").checked || !host) {
+    $("media").hidden = true;
+    return note({ ok: true, message: host ? "Trình duyệt sẽ tải tệp trên trang này." : "Hãy mở một trang HTTP hoặc HTTPS." });
+  }
   const getMedia = () => chrome.tabs.sendMessage(tab.id, { action: "scan" }, { frameId: 0 });
   let dom = await getMedia().catch(() => null);
-  if (!Array.isArray(dom) && webUrl(tab.url)) {
+  if (id !== scanId) return;
+  if (!Array.isArray(dom)) {
     try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["detect.js", "overlay.js"] });
+      if (id !== scanId) return;
       dom = await getMedia();
     } catch {
-      note({ message: "Chưa gắn được nút tải. Cho phép SuDM truy cập trang này rồi tải lại tab." });
+      if (id !== scanId) return;
+      note({ message: "Hãy cho phép SuDM truy cập trang này rồi tải lại tab." });
     }
   }
-  const network = await send({ action: "list", tabId: tab.id });
-  entries = [
-    ...new Map([...(dom || []), ...network].filter((e) => webUrl(e.url)).map((e) => [e.url, e])).values(),
-  ];
-  entries.sort((a, b) => Number(a.kind === "Ảnh") - Number(b.kind === "Ảnh"));
+  if (id !== scanId) return;
+  const network = await send({ action: "list", tabId: tab.id }).catch(() => []);
+  if (id !== scanId) return;
+  const sources = new Map();
+  for (const e of Array.isArray(dom) ? dom : []) {
+    if (!webUrl(e.url)) continue;
+    const previous = sources.get(e.url);
+    if (!previous || (e.playing && !previous.playing)) sources.set(e.url, e);
+  }
+  for (const e of Array.isArray(network) ? network : []) {
+    if (webUrl(e.url)) sources.set(e.url, { ...sources.get(e.url), ...e });
+  }
+  entries = [...sources.values()];
+  for (const url of selected) if (!sources.has(url)) selected.delete(url);
+  const players = new Set(entries.filter((e) => e.playing).map((e) => e.group));
+  const rank = (e) => e.kind === "Ảnh" ? 2 : e.group && players.has(e.group) ? 0 : 1;
+  const counts = new Map();
+  for (const e of entries) {
+    if (e.group) counts.set(e.group, (counts.get(e.group) || 0) + 1);
+  }
+  for (const e of entries) e.variants = counts.get(e.group);
+  entries.sort((a, b) => rank(a) - rank(b) || (a.group || 999) - (b.group || 999) ||
+    Number(!!b.playing) - Number(!!a.playing));
   render();
 }
 $("refresh").innerHTML = icon("refresh-cw", 16);
-$("refresh").onclick = () => location.reload();
-$("reload").onclick = () => chrome.runtime.reload();
-$("config").innerHTML = icon("gear", 16);
-$("config").onclick = () => {
-  $("settings").hidden = !$("settings").hidden;
+$("refresh").onclick = async () => {
+  if (busy) return;
+  closeFormats();
+  await Promise.all([connect(), scan()]);
 };
+$("retry").onclick = () => connect();
+$("clearSelection").onclick = () => {
+  selected.clear();
+  render();
+};
+$("reload").onclick = () => chrome.runtime.reload();
+$("config").onclick = () => settings($("settings").hidden);
 $("page").innerHTML = icon("cloud-download") + "Tải video từ trang này";
-$("page").onclick = () => submit(item(tab.url, "Trang"), $("page"));
-document.querySelector("form").onsubmit = (e) => {
+$("page").onclick = () => submit([item(tab.url, "Trang")], true);
+$("quality").onclick = () => formats(item(tab.url, "Trang"));
+$("closeFormats").innerHTML = icon("x", 16);
+$("closeFormats").onclick = closeFormats;
+$("all").onchange = () => {
+  choose(visible(), $("all").checked);
+  render();
+};
+$("batch").onclick = () => submit(entries.filter((e) => selected.has(e.url)));
+$("pair").onsubmit = (e) => {
   e.preventDefault();
   const token = $("code").value.trim();
   if (/^[0-9a-f]{32}$/.test(token)) connect(token);
   else note({ message: "Mã cần có 32 ký tự. Sao chép lại từ SuDM." });
 };
-$("overlay").onchange = () => chrome.storage.local.set({ overlay: $("overlay").checked });
-$("intercept").onchange = () => chrome.storage.local.set({ intercept: $("intercept").checked });
-chrome.storage.local.get(["overlay", "intercept"]).then((v) => {
+$("filters").onsubmit = async (e) => {
+  e.preventDefault();
+  const skip = suffixes($("skipTypes").value), force = suffixes($("forceTypes").value);
+  if ([...skip, ...force].some((s) => !/^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(s))) {
+    return note({ message: "Đuôi tệp không hợp lệ. Ví dụ hợp lệ là zip, .mp4, tar.gz." });
+  }
+  if (force.some((s) => skip.includes(s))) return note({ message: "Mỗi đuôi tệp chỉ được nằm trong một danh sách." });
+  await chrome.storage.local.set({ minMB: Number($("minMB").value), skipTypes: skip.join(", "), forceTypes: force.join(", ") });
+  settings(false);
+  note({ ok: true, message: "Đã lưu bộ lọc bắt lượt tải." });
+};
+for (const id of ["overlay", "intercept"]) {
+  $(id).onchange = () => chrome.storage.local.set({ [id]: $(id).checked });
+}
+$("site").onchange = async () => {
+  const host = siteHost(tab?.url);
+  if (!host) return;
+  const { excludedSites = [] } = await chrome.storage.local.get("excludedSites");
+  const sites = new Set(excludedSites);
+  if ($("site").checked) sites.delete(host);
+  else sites.add(host);
+  await chrome.storage.local.set({ excludedSites: [...sites] });
+  closeFormats();
+  selected.clear();
+  sent.clear();
+  $("note").textContent = hint;
+  await scan();
+};
+chrome.storage.local.get(["overlay", "intercept", "minMB", "skipTypes", "forceTypes"]).then((v) => {
   $("overlay").checked = v.overlay !== false;
   $("intercept").checked = v.intercept !== false;
+  $("minMB").value = v.minMB ?? 0;
+  $("skipTypes").value = v.skipTypes || "";
+  $("forceTypes").value = v.forceTypes || "";
 });
+settings(false);
 connect();
 scan();

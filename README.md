@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.2.14
+# Su Download Manager (SuDM) · 0.3.0
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -7,11 +7,35 @@ Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và và
 1. Giải nén trọn thư mục SuDM vào vị trí cố định. Mở **SuDM.exe**. Giữ hai thư mục **bin** và **extension** cạnh tệp EXE. Giao diện được vẽ trực tiếp bằng Rust, không cần WebView2.
 2. Mở **Cài đặt** để chọn nơi lưu, số luồng mỗi tệp (mặc định 8, tối đa 16), số tệp đồng thời (mặc định 3, tối đa 6) và trần độ phân giải video. Ngay trong hộp thoại thêm tệp, kéo thanh chọn 1–16 luồng hoặc bấm nhanh **4**, **8**, **16**. Số luồng này chỉ áp dụng cho một tệp và được lưu khi tạm dừng. Tệp đã tải một phần tiếp tục theo các đoạn cũ khi máy chủ cho phép.
 3. Chọn **Thêm liên kết** hoặc Ctrl+N, dán URL, sửa tên tệp nếu cần rồi chọn **Bắt đầu tải**. Khi mở từ trình duyệt, bấm biểu tượng liên kết ở góc trên phải để xem hoặc sửa URL.
-4. Bấm tên tệp để xem chi tiết hoặc lỗi. Dùng Ctrl+F để tìm. Icon thư mục mở vị trí tệp. Khi đóng SuDM, các lượt tải dở được tạm dừng. Mở lại và nhấn **Tiếp tục**.
+4. Bấm tên tệp để xem chi tiết hoặc lỗi. Dùng Ctrl+F để tìm. Icon thư mục mở vị trí tệp. Nếu chưa bật lịch tải, sau khi thoát SuDM hãy mở lại và nhấn **Tiếp tục** để tải tiếp.
 
 Khi gỡ một mục hoàn tất, SuDM mặc định giữ tệp. Muốn xóa vĩnh viễn, kiểm tra tên và thư mục, đánh dấu **Xóa cả tệp trên ổ đĩa** rồi chọn **Gỡ và xóa tệp**. Tệp không qua Thùng rác. Với lượt tải mới, SuDM kiểm tra mã định danh, thời gian sửa và dung lượng trước khi xóa. Lịch sử cũ chỉ có tên, thư mục và dung lượng. Nếu tệp không còn ở đó, bỏ dấu chọn để chỉ gỡ mục. **Xóa lịch sử hoàn tất** luôn giữ tệp trên ổ đĩa. Gỡ lượt tải dở chỉ dọn các phần tải tạm của lượt đó.
 
 Trong **Thêm liên kết** và hộp thoại nhận từ trình duyệt, **Lưu vào** mặc định theo danh mục. Bấm đường dẫn để chọn thư mục riêng cho lượt này. SuDM giữ nơi đã chọn khi nhận tên mới hoặc tiếp tục tải. Bấm mũi tên quay lại cạnh đường dẫn hoặc đổi danh mục để dùng lại thư mục theo danh mục.
+
+## Theo dõi lượt tải
+
+Khi biết dung lượng và tốc độ, SuDM ước tính thời gian còn lại dưới tên tệp. Rê chuột trên biểu đồ để xem từng mẫu tốc độ trong 60 giây gần nhất. Khi đủ chiều rộng, SuDM hiện cả mức cao nhất đã ghi nhận trong khoảng này. Tốc độ trên biểu đồ là tổng của các lượt đang tải.
+
+## Lịch tải và cửa sổ thu gọn
+
+- Chọn **Lịch tải** cạnh **Tạm dừng tất cả**. Bật giới hạn theo giờ, nhập giờ bắt đầu và kết thúc rồi bấm **Áp dụng**. Ví dụ, 22:00 đến 06:00 cho phép tải từ 22 giờ đến trước 6 giờ sáng hôm sau theo đồng hồ Windows. Bấm lại nút đồng hồ để sửa hoặc bỏ lịch.
+- Ngoài khung giờ, SuDM dừng các lượt đang chạy và xếp hàng lại. Lượt bạn tự tạm dừng vẫn chờ **Tiếp tục**. Nguồn không hỗ trợ tải tiếp có thể phải tải lại từ đầu. Khi có lịch, các lượt đang chạy hoặc đang chờ lúc thoát sẽ tự vào hàng đợi khi mở lại, trừ lượt đang xác minh liên kết mới hoặc đổi nơi lưu.
+- Giữ SuDM chạy, có thể thu xuống khay. Lịch không tự bật máy, đánh thức Windows hay mở ứng dụng.
+- Để **Ngủ** hoặc **Tắt máy** sau khi tải xong, thêm các tệp trước, xử lý các lượt tạm dừng hoặc lỗi rồi chọn thao tác ở phần dưới của **Lịch tải**. Không cần bật giới hạn theo giờ. Tùy chọn mặc định là **Không làm gì**. SuDM chỉ thực hiện một lần, khi tất cả lượt tải đã thành công. Hãy lưu công việc trước khi hẹn tắt máy.
+- Trong 60 giây đếm ngược, bấm **Hủy**, nhấn Esc hoặc thu nhỏ cửa sổ chính để giữ máy hoạt động. Thao tác thêm tệp, tạm dừng, lỗi tải cuối cùng, yêu cầu mới từ trình duyệt hoặc thoát ứng dụng cũng hủy lựa chọn. Windows có thể từ chối lệnh nếu máy không hỗ trợ hoặc tài khoản thiếu quyền.
+- Bấm **Thu gọn** hoặc biểu tượng cửa sổ bên trái nút thư mục để mở cửa sổ luôn nổi. Cửa sổ hiển thị tổng tốc độ, số lượt tải và tiến độ của tệp đang tải đầu tiên. Bấm mũi tên mở rộng hoặc đóng cửa sổ nhỏ để trở lại màn hình chính.
+- Ngoài giờ tải, nút xác nhận khi thêm tệp hiện giờ dự kiến, chẳng hạn **Tải lúc 22:00**. Tệp sẽ vào hàng đợi và có thể phải đợi nếu những lượt khác đang chiếm hết số chỗ tải song song.
+
+## Tải nhiều tệp và giới hạn tốc độ
+
+Bấm **Thêm nhiều liên kết** hoặc Ctrl+Shift+N. Dán mỗi liên kết HTTP/HTTPS trên một dòng hoặc chọn **Nhập TXT** để nối thêm nội dung tệp UTF-8. Mỗi lần nhận tối đa 256 KiB văn bản và 128 liên kết mới. SuDM bỏ qua địa chỉ sai, trùng trong danh sách hoặc đã có trong hàng đợi với cùng chế độ và đầu ra. Phần sau dấu # được bỏ khi so khớp, phần truy vấn vẫn được giữ.
+
+Chọn thư mục riêng hoặc giữ cách lưu theo danh mục. **Đánh số từ 001** dùng tiền tố tùy chọn và đuôi tệp được phát hiện khi tải. **Bắt đầu tải** đưa tệp vào hàng đợi tự chạy. **Xếp hàng** giữ tệp ở trạng thái tạm dừng đến khi bấm **Tiếp tục**. Khi có chỗ, SuDM chọn các lượt sẵn sàng theo ưu tiên cao, bình thường, thấp. Cùng mức ưu tiên thì tệp thêm trước được tải trước. Đổi ưu tiên giữ nguyên các lượt đang chạy.
+
+Nút **Giới hạn** cạnh biểu đồ đặt trần chung. Đặt trần riêng khi thêm hoặc mở **Ưu tiên và tốc độ** trong chi tiết lượt tải. Bấm số để nhập KiB/s, 1 MiB/s bằng 1.024 KiB/s. Giá trị 0 bỏ giới hạn ở cấp tương ứng. Mọi luồng HTTP của một tệp dùng chung trần riêng và chia sẻ trần chung với các tệp khác. Thay đổi có hiệu lực ngay khi lưu. Tốc độ hiển thị có thể dao động do bộ đệm và cách lấy trung bình.
+
+Với yt-dlp, SuDM dành một phần băng thông theo số lượt song song và trần riêng khi bắt đầu, dùng một luồng tải đoạn nếu có giới hạn. Ví dụ, với trần chung 6 MiB/s và 3 lượt song song, video đầu tiên nhận tối đa 2 MiB/s kể cả khi chưa có tệp khác. Mức thực tế phụ thuộc giao thức và công cụ tải. Tạm dừng các lượt qua yt-dlp trước khi đổi trần chung hoặc chia lại băng thông, sau đó bấm **Tiếp tục**.
 
 ## Tên, dung lượng và chế độ tải
 
@@ -33,7 +57,19 @@ Chọn **Cập nhật và mở lại** để tải, kiểm tra SHA-256, giải n
 
 SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
 
-Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.2.14` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.3.0` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+
+## Khôi phục lượt tải và đổi ổ lưu
+
+**Thay liên kết tải trực tiếp.** Bấm tên tệp đang tạm dừng hoặc gặp lỗi. Chọn **Mở trang nguồn** để lấy liên kết mới. Nếu không có trang nguồn, SuDM có thể mở trang chủ của máy chủ tải. Chọn **Thay liên kết**, dán URL HTTP/HTTPS rồi bấm **Kiểm tra và tiếp tục**. Ô nhập được che vì liên kết có thể chứa mã truy cập.
+
+- Nếu đã tải một phần, SuDM cần tệp tạm và mốc tiến độ hợp lệ, máy chủ hỗ trợ Range, kích thước và ETag mạnh trùng khớp. Chỉ khớp tên, dung lượng hoặc ngày sửa là chưa đủ. SuDM kiểm tra tối đa 64 KiB đầu mỗi phần đã lưu khi cùng nguồn và đường dẫn. Khi đổi máy chủ hoặc đường dẫn, SuDM đọc lại toàn bộ số byte đã lưu từ nguồn mới để so sánh. Bước này có thể dùng nhiều băng thông.
+- Khi kiểm tra không đạt, liên kết cũ và phần tải dở được giữ lại. Nếu chưa có dữ liệu, SuDM có thể nhận tệp mới từ đầu. Chức năng thay liên kết áp dụng cho tệp trực tiếp. Video do yt-dlp xử lý dùng cơ chế riêng của công cụ.
+- Với lượt từ trình duyệt, tiện ích 0.3.0 gửi thêm địa chỉ trang nguồn nếu biết. Địa chỉ trang này được bỏ phần truy vấn và phần sau dấu # trước khi lưu trong lịch sử. Một số trang vì thế có thể mở ở danh sách chung. URL tải vẫn được giữ nguyên để tải tiếp.
+
+**Khi mất kết nối.** SuDM giới hạn thời gian kết nối 12 giây và chờ mỗi lần đọc HTTP 30 giây. Luồng tải theo phần có thể thử lại nhanh hai lần khi gián đoạn. Với lỗi mạng tạm thời hoặc HTTP 408, 425, 429, 500, 502, 503, 504, lượt tải nhường chỗ trong hàng đợi và thử lại tối đa 6 lần sau 3, 6, 12, 24, 48 và 90 giây. Nếu máy chủ yêu cầu chờ lâu hơn, SuDM tôn trọng Retry-After dạng giây tới 300 giây, còn giá trị lớn hơn hoặc không đọc được sẽ dừng tự thử. Bấm **Tạm dừng** để ngừng chờ. Nguồn không hỗ trợ tải tiếp an toàn có thể cần tải lại từ đầu.
+
+**Khi thiếu chỗ.** Với dung lượng đã biết, SuDM kiểm tra ổ tạm và ổ lưu trước khi tải. Nếu trên cùng ổ, chỉ tính phần còn thiếu của tệp HTTP đã xác minh. Khi hai ổ khác nhau, ổ lưu cần đủ chỗ cho cả tệp. Bấm tên tệp rồi **Đổi nơi lưu** để chọn thư mục mới và tiếp tục. Với tệp HTTP có mốc hợp lệ, SuDM sao chép các phần đã lưu rồi kiểm tra mốc mới trước khi dọn dữ liệu cũ. Dữ liệu tạm của công cụ media hoặc tệp không có mốc tải tiếp vẫn ở vị trí cũ nếu thư mục tạm đã có nội dung. Dung lượng media có thể chỉ là ước tính, ghép hoặc tách tiếng cần thêm chỗ. Lượt tải chưa rõ kích thước và các tác vụ ghi đồng thời vẫn có thể làm đầy ổ đĩa.
 
 ## Tiến độ và thông báo
 
@@ -71,15 +107,33 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng và tiện ích 0.2.14** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.3.0** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
 
 SuDM chỉ cập nhật thư mục **extension** cạnh EXE đang chạy. Nếu có nhiều bản portable, mở **Tiện ích trình duyệt** trong app để xem và sao chép đúng đường dẫn. Nút **Tải lại** của trình duyệt đọc lại thư mục đã nạp. Nếu sai thư mục, tắt tiện ích cũ, nạp đúng thư mục rồi ghép nối lại.
 
 1. Giữ SuDM đang chạy. Trong app, chọn **Tiện ích trình duyệt → Mở thư mục extension**.
 2. Mở trang quản lý tiện ích của trình duyệt, chẳng hạn chrome://extensions, edge://extensions hoặc opera://extensions. Bật **Chế độ nhà phát triển**, chọn **Tải tiện ích đã giải nén / Load unpacked**, rồi chọn thư mục **extension** chứa manifest.json. Ghim biểu tượng Su.
-3. Sao chép mã ghép nối trong SuDM. Mở popup của tiện ích, dán mã và chọn **Kết nối**. Nếu đổi mã trong app, cần ghép nối lại. Không chia sẻ mã này.
+3. Trong SuDM, chọn **Sao chép mã**. SuDM ẩn mã trên màn hình. Mở popup của tiện ích, dán mã rồi chọn **Kết nối**. Nếu đã ghép nối và ứng dụng đang đóng, mở lại SuDM rồi chọn **Thử lại** trong popup. Nếu đổi mã trong ứng dụng, cần ghép nối lại. Không chia sẻ mã này.
 4. Tải lại tab, phát video rồi rê chuột lên video hoặc ảnh để hiện nút tải. Bấm mũi tên trên nút để xem nguồn khác. Có thể nhấp chuột phải trên ảnh, video, âm thanh hoặc liên kết rồi chọn **Tải bằng SuDM**.
 5. Mở popup Su để quét tab hiện tại. Chọn video, âm thanh, ảnh hoặc **Tải video từ trang này**. Với TikTok, Facebook Reels và YouTube Shorts, nên mở đường dẫn riêng của video. Trang bảng tin có thể chứa nhiều video hoặc quảng cáo. Nếu nguồn trực tiếp chỉ có hình, thử tải từ trang để yt-dlp tìm cả âm thanh.
+
+### Chọn chất lượng video và tải riêng âm thanh
+
+1. Phát video, mở popup SuDM rồi bấm **Chất lượng** để dò từ trang. Để dò riêng một nguồn, bấm bánh răng cạnh nguồn đó. Trên nút nổi, bấm mũi tên rồi chọn **Chất lượng và âm thanh**. Chỉ khi bạn yêu cầu dò, tiện ích mới gửi địa chỉ cần kiểm tra qua kết nối đã ghép nối. Việc dò không thêm lượt tải.
+2. Chọn độ phân giải, **Video tốt nhất**, **Âm thanh gốc** hoặc **Chuyển sang MP3**. Kiểm tra lựa chọn trong hộp thoại SuDM rồi bấm **Bắt đầu tải**. Mức chọn riêng được ưu tiên hơn trần độ phân giải trong Cài đặt cho lượt này. Chọn **Tệp trực tiếp** sẽ bỏ lựa chọn đó và lưu nguyên tệp nguồn.
+3. Nếu video có nhiều mức, SuDM hiển thị một lựa chọn cho mỗi chiều cao hình ảnh. Thông tin FPS, bitrate, dung lượng, phát trực tiếp và tiếng phụ thuộc vào dữ liệu nguồn. Khi mức đã chọn không còn, hãy dò lại. Nếu nguồn chỉ đưa ra một liên kết tệp, có thể không dò được độ phân giải. Khi đó có thể dùng nút tải thông thường.
+
+**Âm thanh gốc** giữ codec và dùng định dạng chứa phù hợp, ví dụ AAC lưu thành M4A và Opus lưu thành Opus. Tên tạm có thể đổi đuôi khi SuDM xác định codec. **Chuyển sang MP3** dùng FFmpeg, giữ nguyên luồng nếu đã là MP3. Khi nguồn chỉ cung cấp tệp có cả hình và tiếng, SuDM cần tải tệp đó trước khi tách tiếng. Nguồn thiếu âm thanh có thể báo lỗi nếu không xác định được từ đầu.
+
+Popup ưu tiên trình phát đang chạy, đặt các nguồn cùng thẻ video cạnh nhau và hiển thị ảnh thu nhỏ khi trình duyệt cho phép đọc khung hình. Ảnh được tạo tại chỗ. Nguồn phát hiện qua mạng chưa xác định được trình phát sẽ hiện riêng. Khi chỉ thấy hình mà không có tiếng, thử dò từ trang để tìm luồng âm thanh riêng.
+
+### Chọn nhiều mục và lọc lượt tải trong tiện ích
+
+- Mở popup, chọn **Video**, **Âm thanh** hoặc **Ảnh**. **Chọn tất cả** chỉ áp dụng cho nhóm đang xem. Dấu chọn được giữ khi chuyển nhóm. **Quét lại** giữ các nguồn vẫn còn trên cùng trang. **Bỏ chọn** xóa lựa chọn ở tất cả nhóm. Kiểm tra tổng số mục trên nút **Gửi**, sau đó xác nhận trong SuDM. Mỗi lần gửi tối đa 128 mục.
+- Bấm bánh răng để đặt ngưỡng MB và hai danh sách đuôi tệp, sau đó bấm **Lưu bộ lọc**. Mặc định ngưỡng bằng 0 và các danh sách trống. Ví dụ, đặt 1 MB để trình duyệt tự tải các tệp dưới 1.048.576 byte. Tệp đúng ngưỡng và tệp chưa biết dung lượng vẫn được bắt.
+- **Để trình duyệt tải** bỏ qua các đuôi đã nhập ở mọi dung lượng. **Vẫn bắt dù tệp nhỏ** bỏ qua ngưỡng MB cho các đuôi đã nhập. Nếu hai mẫu cùng khớp, ưu tiên trình duyệt. Các bộ lọc này chỉ áp dụng khi tự bắt lượt tải. Bạn vẫn có thể chọn tệp trong popup, nút nổi hoặc menu chuột phải.
+- Tắt **Dùng SuDM trên…** để ngừng quét, ẩn nút nổi và ngừng bắt lượt tải trên đúng tên miền hiển thị. Bật lại ở cùng vị trí. Nếu trang tạo liên kết tải trên tên miền khác và ẩn địa chỉ trang nguồn, hãy tạm tắt **Bắt lượt tải từ trình duyệt**.
+- Để tải một lần bằng trình duyệt, giữ **Alt** khi nhấp vào liên kết HTTP/HTTPS trực tiếp. Tiện ích ghi nhớ liên kết này trong bộ nhớ tối đa 15 giây để bỏ qua lượt tải tương ứng. Nếu SuDM đã nhận nhưng tải lỗi, quay lại trang và thử lại với Alt. Với nút tải do trang tạo bằng mã, hãy tắt bắt lượt tải rồi thử lại.
 
 ### Dùng hộp thoại SuDM khi bấm tải
 
@@ -95,13 +149,13 @@ Trên TikTok và Douyin, bấm mũi tên cạnh nút tải để chọn nguồn.
 
 Trên bảng tin Facebook, nút tải tìm liên kết video hoặc bài viết quanh trình phát. Khi không xác định được nguồn, hãy mở riêng video hoặc chọn nguồn bằng mũi tên. Với Douyin, có thể dán link ngắn vào app. Nếu nguồn cần phiên đăng nhập, hãy phát video trong trình duyệt rồi bấm nút trên video. Tiện ích ưu tiên địa chỉ đang phát. Nếu trình phát dùng địa chỉ blob, tiện ích tìm nguồn theo ID trên www.douyin.com và trong các yêu cầu phát của tab đó. Khi trang tải trước nhiều video và chưa rõ nguồn nào khớp, chọn nguồn trong danh sách hoặc mở video ở tab mới rồi phát lại. SuDM không nhận cookie của trình duyệt.
 
-Nếu thiếu nút nổi, kiểm tra quyền truy cập trang trong trình quản lý tiện ích và bật **Hiện nút tải khi trỏ vào video và ảnh** ở bánh răng SuDM. Tiện ích dùng quyền scripting để gắn lại nút tải cho tab đã mở khi cập nhật và khi bật popup trên tab thiếu mã hiển thị. Ảnh dưới 48 px mỗi chiều, ảnh vẽ trên canvas và ảnh không có URL HTTP/HTTPS trực tiếp có thể không có nút.
+Nếu thiếu nút nổi, kiểm tra quyền truy cập trang trong trình quản lý tiện ích và bật **Hiện nút tải nổi** trong popup SuDM. Tiện ích dùng quyền scripting để gắn lại nút tải cho tab đã mở khi cập nhật và khi bật popup trên tab thiếu mã hiển thị. Ảnh dưới 48 px mỗi chiều, ảnh vẽ trên canvas và ảnh không có URL HTTP/HTTPS trực tiếp có thể không có nút.
 
 Khi SuDM chạy và đã ghép nối, bấm nút tải trên trang web để mở hộp thoại SuDM. Xác nhận tên tệp, danh mục, nơi lưu và số luồng rồi bấm **Bắt đầu tải**. Sau khi app nhận yêu cầu, tiện ích trả lời bước chọn tên của Chrome rồi hủy và dọn mục tải trùng bị ngắt. **Hủy** trong SuDM sẽ bỏ yêu cầu. Các nút tải trên ảnh, video, menu chuột phải và popup cũng mở hộp thoại SuDM.
 
 Các đường dẫn xuất báo cáo và tài liệu được tạo theo yêu cầu, chẳng hạn báo cáo Excel của Facebook Group Insights, được giữ trong trình duyệt để dùng phiên đăng nhập hiện tại. Nếu lần tải trước gặp lỗi, hãy bấm **Tải xuống** lại trên trang. Liên kết tệp trực tiếp như report.xlsx vẫn có thể mở trong SuDM.
 
-Để trở lại chế độ tải thông thường, vào biểu tượng bánh răng của tiện ích và tắt **Dùng hộp thoại SuDM khi tải trong trình duyệt**. Có thể bật tắt riêng nút nổi. Những lượt tải không được app nhận, URL blob, cửa sổ riêng tư, nội dung được đánh dấu nguy hiểm và lượt tải do tiện ích khác khởi tạo được để cho trình duyệt xử lý. Tên trong danh sách phụ thuộc vào thông tin máy chủ hoặc trình duyệt cung cấp. Nếu cả hai thiếu tên, tiện ích dùng phần cuối URL.
+Để trở lại chế độ tải thông thường, mở popup và tắt **Bắt lượt tải từ trình duyệt**. Có thể bật tắt riêng nút nổi. Những lượt tải không được app nhận, URL blob, cửa sổ riêng tư, nội dung được đánh dấu nguy hiểm và lượt tải do tiện ích khác khởi tạo được để cho trình duyệt xử lý. Tên trong danh sách phụ thuộc vào thông tin máy chủ hoặc trình duyệt cung cấp. Nếu cả hai thiếu tên, tiện ích dùng phần cuối URL.
 
 ## Giới hạn và dữ liệu
 

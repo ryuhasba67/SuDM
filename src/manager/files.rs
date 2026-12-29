@@ -98,6 +98,9 @@ impl Manager {
         ensure!(!matches!(j.status, Running | Pausing), "Hãy tạm dừng trước");
         let file = delete_file.then(|| checked_file(j)).transpose()?;
         let removed = self.jobs.remove(index);
+        if removed.status != Done {
+            self.cancel_power();
+        }
         if let Err(error) = self.save() {
             self.jobs.insert(index, removed);
             return Err(error);

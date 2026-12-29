@@ -15,6 +15,7 @@ use std::{
 #[derive(Default)]
 pub struct Info {
     pub name: String,
+    pub resumable: Option<bool>,
     pub size: Option<u64>,
     pub estimate: bool,
     pub media: bool,
@@ -25,6 +26,7 @@ pub struct Info {
 pub struct Preview {
     url: String,
     mode: String,
+    output: media::Output,
     due: Option<Instant>,
     cancel: Arc<AtomicBool>,
     result: Option<mpsc::Receiver<Info>>,
@@ -42,7 +44,7 @@ impl Preview {
         self.result.is_some() || self.due.is_some()
     }
     pub fn refresh(&mut self, input: &mut Input, s: &Settings) {
-        if self.url != input.url || self.mode != input.mode {
+        if self.url != input.url || self.mode != input.mode || self.output != input.output {
             let keep = self.edited && self.url == input.url;
             let name = if keep {
                 std::mem::take(&mut self.name)
@@ -52,6 +54,7 @@ impl Preview {
             *self = Self::default();
             self.url = input.url.clone();
             self.mode = input.mode.clone();
+            self.output = input.output;
             let Ok(url) = parse_url(&input.url) else {
                 return;
             };
@@ -90,8 +93,14 @@ impl Preview {
                     }
                 }
                 if !cancel.load(Ordering::Relaxed)
-                    && let Ok(info) =
-                        media::inspect(&input.url, ipv4, quality, prefer_unmarked, &cancel)
+                    && let Ok(info) = media::inspect(
+                        &input.url,
+                        ipv4,
+                        quality,
+                        prefer_unmarked,
+                        input.output,
+                        &cancel,
+                    )
                 {
                     let _ = tx.send(info);
                 }
@@ -115,6 +124,9 @@ impl Preview {
         }
         if input.mode == "auto" && self.info.media {
             input.media_hint = Some(true);
+        }
+        if self.info.media {
+            input.size = self.info.size.unwrap_or_default();
         }
         if !self.info.name.is_empty()
             && (self.info.media || !self.pending() && self.info.size.is_some())

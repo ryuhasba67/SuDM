@@ -8,9 +8,11 @@ use Status::*;
 use egui::*;
 use std::{path::PathBuf, time::Duration};
 
+mod bulk;
 mod dialog;
 mod download_form;
 mod preferences;
+mod timing;
 const MENU: [(&str, &str); 13] = [
     ("layers", "Tất cả lượt tải"),
     ("download", "Đang tải"),
@@ -193,7 +195,7 @@ fn bar(ui: &Ui, r: Rect, f: f32, c: Palette) {
         );
     }
 }
-fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     let mut val = n as f64;
     for unit in ["B", "KB", "MB", "GB", "TB", "PB"] {
         if val < 1024. {
@@ -209,6 +211,14 @@ fn bytes(n: u64) -> String {
 }
 fn clock_duration(secs: u64) -> String {
     format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+}
+fn remaining_time(j: &Job) -> Option<String> {
+    (j.status == Running
+        && j.speed > 0
+        && j.total > j.bytes
+        && j.replacement.is_none()
+        && j.relocate.is_none())
+    .then(|| clock_duration((j.total - j.bytes).div_ceil(j.speed)))
 }
 fn elapsed_label(j: &Job) -> String {
     match j.elapsed() {
@@ -266,28 +276,34 @@ fn kind(j: &Job) -> usize {
     file_kind(&j.name, j.media)
 }
 fn file_kind(name: &str, media: bool) -> usize {
-    let n = name.to_lowercase();
-    let ext = n.rsplit('.').next().unwrap_or_default();
-    for (i, list) in [
-        "mp4 webm mkv avi mov m4v flv ts mpg mpeg wmv ogv m3u8 mpd",
-        "mp3 wav flac m4a ogg opus aac wma aiff",
-        "jpg jpeg png webp gif svg bmp avif tif tiff heif heic ico psd raw dng jxl",
-        "pdf doc docx xls xlsx ppt pptx csv txt epub md rtf odt",
-        "zip rar 7z gz tar tgz bz bz2 xz zst",
-        "exe msi msix appx apk dmg deb rpm iso pkg",
-    ]
-    .iter()
-    .enumerate()
-    {
-        if list.split_whitespace().any(|e| e == ext) {
-            return 6 + i;
-        }
+    let ext = name.rsplit('.').next().unwrap_or_default();
+    let lower;
+    let ext = if ext.bytes().any(|b| b.is_ascii_uppercase()) {
+        lower = ext.to_ascii_lowercase();
+        lower.as_str()
+    } else {
+        ext
+    };
+    match ext {
+        "mp4" | "webm" | "mkv" | "avi" | "mov" | "m4v" | "flv" | "ts" | "mpg" | "mpeg" | "wmv"
+        | "ogv" | "m3u8" | "mpd" => 6,
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "opus" | "aac" | "wma" | "aiff" | "mka" => 7,
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "svg" | "bmp" | "avif" | "tif" | "tiff"
+        | "heif" | "heic" | "ico" | "psd" | "raw" | "dng" | "jxl" => 8,
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "csv" | "txt" | "epub"
+        | "md" | "rtf" | "odt" => 9,
+        "zip" | "rar" | "7z" | "gz" | "tar" | "tgz" | "bz" | "bz2" | "xz" | "zst" => 10,
+        "exe" | "msi" | "msix" | "appx" | "apk" | "dmg" | "deb" | "rpm" | "iso" | "pkg" => 11,
+        _ if media => 6,
+        _ => 12,
     }
-    if media { 6 } else { 12 }
 }
 #[derive(Clone)]
 enum Dialog {
     Add,
+    Bulk,
+    Bandwidth,
+    Schedule,
     BatchResult(usize, Vec<String>),
     Detail(String),
     Connect,
@@ -298,6 +314,8 @@ enum Dialog {
     Reset,
 }
 pub struct Desktop {
+    pub open_mini: bool,
+    schedule: timing::Schedule,
     pub manager: Shared,
     pub standalone: bool,
     pub dialog_height: f32,
@@ -315,6 +333,11 @@ pub struct Desktop {
     browser: Vec<Input>,
     preview: crate::preview::Preview,
     show_url: bool,
+    copied_code: Option<std::time::Instant>,
+    replacement: Option<(String, String)>,
+    bulk: bulk::Bulk,
+    options: bulk::Options,
+    cap: u32,
     url: String,
     mode: usize,
     lane_limit: usize,
@@ -329,7 +352,7 @@ pub struct Desktop {
     trace: [u64; 60],
 }
 impl Desktop {
-    pub fn new(ctx: &Context, manager: Shared, online: bool) -> Self {
+    pub fn fonts(ctx: &Context) {
         let mut defs = FontDefinitions::default();
         let fonts =
             PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
@@ -358,12 +381,17 @@ impl Desktop {
         defs.families
             .insert(FontFamily::Name("lucide".into()), vec!["lucide".into()]);
         ctx.set_fonts(defs);
+    }
+    pub fn new(ctx: &Context, manager: Shared, online: bool) -> Self {
+        Self::fonts(ctx);
         let logo = ctx.load_texture(
             "SuDM",
             ColorImage::from_rgba_unmultiplied([64, 64], crate::native::MARK),
             TextureOptions::LINEAR,
         );
         Self {
+            open_mini: false,
+            schedule: Default::default(),
             manager,
             standalone: false,
             dialog_height: 490.,
@@ -381,6 +409,11 @@ impl Desktop {
             browser: Vec::new(),
             preview: Default::default(),
             show_url: false,
+            copied_code: None,
+            replacement: None,
+            bulk: Default::default(),
+            options: Default::default(),
+            cap: 0,
             url: String::new(),
             mode: 0,
             lane_limit: 8,
@@ -399,8 +432,7 @@ impl Desktop {
         self.exiting = true;
         self.modal = None;
         let mut m = self.manager.lock().unwrap();
-        m.closing = true;
-        let _ = m.action("pause", "");
+        m.close_queue();
     }
     fn result(&mut self, r: anyhow::Result<()>) -> bool {
         match r {
@@ -416,6 +448,9 @@ impl Desktop {
         self.result(r);
     }
     fn show(&mut self, dlg: Dialog) {
+        if matches!(dlg, Dialog::Bulk | Dialog::Add) {
+            self.options = Default::default();
+        }
         self.modal = Some(dlg);
         self.message.clear()
     }
@@ -453,7 +488,7 @@ impl Desktop {
                 self.browser = inputs;
             }
         }
-        let (settings, jobs, warning, collision) = {
+        let (settings, warning, collision) = {
             let mut m = self.manager.lock().unwrap();
             self.trace = m.trace.values;
             if !self.standalone && self.modal.is_none() && self.draft.is_none() && !self.exiting {
@@ -472,7 +507,6 @@ impl Desktop {
             }
             (
                 m.settings.clone(),
-                m.jobs.clone(),
                 if self.standalone {
                     String::new()
                 } else {
@@ -526,12 +560,17 @@ impl Desktop {
                 .frame(Frame::NONE.fill(c.side))
                 .show_inside(ui, |_| {});
             if let Some(dlg) = self.modal.clone() {
-                self.dialog(&ctx, dlg, c, &settings, &jobs);
+                self.dialog(&ctx, dlg, c, &settings);
             }
             return;
         }
+        if self.power_dialog(&ctx, c) {
+            return;
+        }
         if collision.is_none() && self.modal.is_none() && self.draft.is_none() {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::N)) {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::N)) {
+                self.show(Dialog::Bulk)
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::N)) {
                 self.add_dialog()
             }
             if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F)) {
@@ -547,13 +586,13 @@ impl Desktop {
                         self.draft = Some(draft)
                     }
                 } else {
-                    self.home(ui, r, c, &settings, &jobs)
+                    self.home(ui, r, c, &settings)
                 }
             });
         if let Some(conflict) = collision.filter(|_| !self.exiting) {
             self.collision_dialog(&ctx, conflict, c);
         } else if let Some(dlg) = self.modal.clone() {
-            self.dialog(&ctx, dlg, c, &settings, &jobs)
+            self.dialog(&ctx, dlg, c, &settings)
         } else if !self.message.is_empty() || self.exiting {
             let msg = if self.exiting {
                 "Đang tạm dừng các lượt tải…"
@@ -582,7 +621,7 @@ impl Desktop {
             }
         }
     }
-    fn home(&mut self, ui: &mut Ui, r: Rect, c: Palette, s: &Settings, jobs: &[Job]) {
+    fn home(&mut self, ui: &mut Ui, r: Rect, c: Palette, s: &Settings) {
         let w = r.width();
         let h = r.height();
         let rail = if w < 1000. { 200. } else { 222. };
@@ -618,15 +657,37 @@ impl Desktop {
         {
             self.add_dialog()
         }
-        let mut counts = [0usize; 13];
-        counts[0] = jobs.len();
-        for j in jobs {
-            counts[status(j)] += 1;
-            counts[kind(j)] += 1;
+        if chip(
+            ui,
+            rect(16., 133., rail - 32., 34.),
+            "layers",
+            "Thêm nhiều liên kết",
+            false,
+            c,
+        )
+        .on_hover_text("Ctrl + Shift + N")
+        .clicked()
+        {
+            self.show(Dialog::Bulk);
         }
-        let update = self.manager.lock().unwrap().updates.available;
+        let mut counts = [0usize; 13];
+        let mut speed = 0_u64;
+        let mut can_resume = false;
+        let (update, extension) = {
+            let m = self.manager.lock().unwrap();
+            counts[0] = m.jobs.len();
+            for j in &m.jobs {
+                counts[status(j)] += 1;
+                counts[kind(j)] += 1;
+                can_resume |= matches!(j.status, Paused | Error);
+                if j.status == Running {
+                    speed = speed.saturating_add(j.speed);
+                }
+            }
+            (m.updates.available, m.extension_version.clone())
+        };
         let extra = if update { 40. } else { 0. };
-        let mut nav = child(ui, rect(10., 144., rail - 20., h - 244. - extra), "nav");
+        let mut nav = child(ui, rect(10., 179., rail - 20., h - 279. - extra), "nav");
         ScrollArea::vertical()
             .id_salt("filters")
             .show(&mut nav, |ui| {
@@ -720,6 +781,23 @@ impl Desktop {
             }
             mark(&p, a.left_center() + vec2(20., 0.), icon, 17., c.gold);
             text(&p, a.left_center() + vec2(42., 0.), name, font(13.5), c.fg);
+            let resp = if idx == 0 {
+                let (color, tip) = if !self.online {
+                    (c.red, "Không mở được cổng nhận liên kết")
+                } else if let Some(version) = &extension {
+                    if version == crate::update::VERSION {
+                        (c.success, "Đã nhận yêu cầu từ tiện ích cùng phiên bản")
+                    } else {
+                        (c.gold, "Tiện ích khác phiên bản. Hãy tải lại tiện ích.")
+                    }
+                } else {
+                    (c.sub, "Sẵn sàng ghép nối với trình duyệt")
+                };
+                p.circle_filled(a.right_center() - vec2(12., 0.), 3.5, color);
+                resp.on_hover_text(tip)
+            } else {
+                resp
+            };
             if resp.clicked() {
                 if idx == 0 {
                     self.show(Dialog::Connect)
@@ -785,21 +863,14 @@ impl Desktop {
             self.result(result);
         }
         for (offset, width, icon, title, action, enabled) in [
-            (
-                0.,
-                143.,
-                "play",
-                "Tiếp tục tất cả",
-                "resume",
-                jobs.iter().any(|j| matches!(j.status, Paused | Error)),
-            ),
+            (0., 143., "play", "Tiếp tục tất cả", "resume", can_resume),
             (
                 151.,
                 156.,
                 "pause",
                 "Tạm dừng tất cả",
                 "pause",
-                jobs.iter().any(|j| matches!(j.status, Running | Queued)),
+                counts[1] + counts[2] > 0,
             ),
         ] {
             let area = rect(x + offset, 80., width, 34.);
@@ -829,24 +900,9 @@ impl Desktop {
         ) {
             self.show(Dialog::Remove(String::new(), false))
         }
+        self.timing_controls(ui, x, end, s, c);
         let table = rect(x, 130., end - x, h - 252.);
         box_bg(ui, table, c);
-        let query = self.query.trim().to_lowercase();
-        let mut visible: Vec<_> = jobs
-            .iter()
-            .filter(|j| self.filter == 0 || status(j) == self.filter || kind(j) == self.filter)
-            .filter(|j| {
-                query.is_empty()
-                    || j.name.to_lowercase().contains(&query)
-                    || j.url.to_lowercase().contains(&query)
-            })
-            .collect();
-        if self.sort > 0 {
-            visible.sort_by_key(|j| j.name.to_lowercase());
-            if self.sort == 2 {
-                visible.reverse()
-            }
-        }
         let cols = TableColumns::new(table);
         for (left, title) in [
             (cols.name, "Tên tệp"),
@@ -854,7 +910,7 @@ impl Desktop {
             (
                 cols.size,
                 if cols.speed.is_some() {
-                    "Kích thước"
+                    "Dung lượng"
                 } else {
                     "Cỡ / Tốc độ"
                 },
@@ -882,7 +938,30 @@ impl Desktop {
         }
         p.hline(x..=end, 172., Stroke::new(1_f32, c.line));
         let list = rect(x + 1., 173., end - x - 2., table.bottom() - 174.);
+        let query = self.query.trim().to_lowercase();
+        let manager = self.manager.clone();
+        let m = manager.lock().unwrap();
+        // Keep indices stable only until egui tells us which rows it needs.
+        let mut visible: Vec<_> = m
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, j)| self.filter == 0 || status(j) == self.filter || kind(j) == self.filter)
+            .filter(|(_, j)| {
+                query.is_empty()
+                    || j.name.to_lowercase().contains(&query)
+                    || j.url.to_lowercase().contains(&query)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if self.sort > 0 {
+            visible.sort_by_cached_key(|&i| m.jobs[i].name.to_lowercase());
+            if self.sort == 2 {
+                visible.reverse();
+            }
+        }
         if visible.is_empty() {
+            drop(m);
             let mid = list.center();
             let filtered = self.filter != 0 || !query.is_empty();
             p.circle_filled(mid - vec2(0., 58.), 42., c.tint);
@@ -938,19 +1017,20 @@ impl Desktop {
             }
         } else {
             let mut rows = child(ui, list, "rows");
+            let waiting = s.wait_until();
             rows.spacing_mut().item_spacing.y = 0.;
             ScrollArea::vertical()
                 .id_salt(("list", self.filter))
                 .show_rows(&mut rows, 68., visible.len(), |ui, range| {
-                    for i in range {
-                        let job = visible[i];
+                    let page: Vec<_> = visible[range].iter().map(|&i| m.jobs[i].clone()).collect();
+                    drop(m);
+                    for job in &page {
                         let (a, _) =
                             ui.allocate_exact_size(vec2(list.width() - 6., 68.), Sense::hover());
-                        self.row(ui, a, c, cols, job);
+                        self.row(ui, a, c, cols, job, waiting);
                     }
                 });
         }
-        let speed = jobs.iter().map(|j| j.speed).sum::<u64>();
         box_bg(ui, rect(x, h - 105., end - x, 81.), c);
         for (xx, ic, label, val) in [
             (
@@ -976,28 +1056,90 @@ impl Desktop {
             text(&p, pos2(xx + 23., h - 80.), label, font(12.), c.sub);
             text(&p, pos2(xx, h - 52.), val, bold(19.), c.fg);
         }
-        let peak = *self.trace.iter().max().unwrap() as f32;
+        let limit = if s.limit_kib == 0 {
+            "Giới hạn".into()
+        } else {
+            format!("{}/s", bytes(u64::from(s.limit_kib) * 1024))
+        };
+        let chart = x + 180.;
+        let chart_width = end - chart - 284.;
+        if chip(
+            ui,
+            rect(chart, h - 98., chart_width.min(144.), 27.),
+            "gauge",
+            &limit,
+            false,
+            c,
+        )
+        .on_hover_text("Giới hạn tốc độ chung")
+        .clicked()
+        {
+            self.cap = s.limit_kib;
+            self.show(Dialog::Bandwidth);
+        }
+        let peak_rate = *self.trace.iter().max().unwrap();
+        let peak = peak_rate as f32;
+        if chart_width >= 304. && peak_rate > 0 {
+            p.text(
+                pos2(chart + chart_width, h - 85.),
+                Align2::RIGHT_CENTER,
+                format!("Đỉnh 60 giây · {}/s", bytes(peak_rate)),
+                font(12.),
+                c.sub,
+            );
+        }
         for xx in [end - 260., end - 130.] {
             p.vline(xx, h - 87. ..=h - 42., Stroke::new(1_f32, c.line));
         }
         if peak == 0. {
-            p.hline(x + 180. ..=end - 284., h - 64., Stroke::new(1_f32, c.line));
+            p.hline(chart..=end - 284., h - 47., Stroke::new(1_f32, c.line));
             return;
         }
-        let points = self
+        let points: Vec<_> = self
             .trace
             .iter()
             .enumerate()
             .map(|(i, v)| {
                 pos2(
-                    x + 180. + (end - x - 460.) * i as f32 / 59.,
-                    h - 44. - 40. * (*v as f32 / peak),
+                    chart + chart_width * i as f32 / 59.,
+                    h - 35. - 29. * (*v as f32 / peak),
                 )
             })
             .collect();
+        let chart_rect = rect(chart, h - 66., chart_width, 34.);
+        if let Some(pos) = ui
+            .interact(chart_rect, ui.id().with("rate_history"), Sense::hover())
+            .hover_pos()
+        {
+            let i = (((pos.x - chart) / chart_width).clamp(0., 1.) * 59.).round() as usize;
+            p.vline(points[i].x, chart_rect.y_range(), Stroke::new(1_f32, c.sub));
+            p.circle_filled(points[i], 3.5, c.gold);
+            let when = if i == 59 {
+                "Mẫu gần nhất".into()
+            } else {
+                format!("{} giây trước", 59 - i)
+            };
+            ui.painter()
+                .rect_filled(rect(chart, h - 99., chart_width, 30.), 6., c.raised);
+            clipped(
+                &p,
+                rect(chart + 8., h - 99., chart_width - 12., 30.),
+                &format!("{when} · {}/s", bytes(self.trace[i])),
+                font(12.),
+                c.gold,
+            );
+        }
         p.add(Shape::line(points, Stroke::new(1.6_f32, c.gold)));
     }
-    fn row(&mut self, ui: &mut Ui, a: Rect, c: Palette, cols: TableColumns, j: &Job) {
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        a: Rect,
+        c: Palette,
+        cols: TableColumns,
+        j: &Job,
+        waiting: Option<u16>,
+    ) {
         let p = ui.painter();
         let y = a.center().y;
         let resp = ui
@@ -1080,6 +1222,12 @@ impl Desktop {
         }
         let sub = if !j.error.is_empty() {
             j.error.clone()
+        } else if let Some(time) = remaining_time(j) {
+            format!("Còn khoảng {time}")
+        } else if let Some(start) = waiting
+            && j.status == Queued
+        {
+            format!("Tải lúc {}", crate::manager::Daily::time(start))
         } else if !j.category.is_empty() {
             j.category.clone()
         } else {
@@ -1087,6 +1235,21 @@ impl Desktop {
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_string))
                 .unwrap_or_default()
+        };
+        let sub = if j.status != Done
+            && j.priority != crate::manager::Priority::Normal
+            && j.error.is_empty()
+        {
+            format!(
+                "Ưu tiên {} · {sub}",
+                if j.priority == crate::manager::Priority::High {
+                    "cao"
+                } else {
+                    "thấp"
+                }
+            )
+        } else {
+            sub
         };
         clipped(
             p,
@@ -1111,12 +1274,22 @@ impl Desktop {
                 _ => c.sub,
             };
             let prog = cols.size - cols.status - 12.;
-            let label = if j.status == Pausing {
-                "Đang dừng"
-            } else {
-                MENU[status(j)].1
+            let label = match j.status {
+                Pausing => "Đang dừng",
+                Queued if waiting.is_some() => "Chờ lịch tải",
+                Queued if j.retry_at.is_some() => "Chờ thử lại",
+                Running if j.replacement.is_some() || j.relocate.is_some() => "Đang kiểm tra",
+                Running if j.total > 0 && j.bytes >= j.total => "Hoàn thiện",
+                _ => MENU[status(j)].1,
             };
-            text(p, pos2(cols.status, y - 9.), label, font(12.), color);
+            let reserved = if j.total > 0 { 34. } else { 0. };
+            clipped(
+                p,
+                rect(cols.status, y - 20., prog - reserved, 22.),
+                label,
+                font(12.),
+                color,
+            );
             if j.total > 0 {
                 p.text(
                     pos2(cols.status + prog, y - 9.),

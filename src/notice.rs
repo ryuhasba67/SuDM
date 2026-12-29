@@ -68,6 +68,17 @@ pub fn open(job: &Job, file: bool) -> Result<()> {
             return Ok(());
         }
     }
+    launch(path.as_os_str())
+}
+pub fn source(job: &Job) -> Result<()> {
+    let mut url = crate::manager::parse_url(job.source_page.as_deref().unwrap_or(&job.url))?;
+    if job.source_page.is_none() && !job.media {
+        url.set_path("/");
+        url.set_query(None);
+    }
+    launch(std::ffi::OsStr::new(url.as_str()))
+}
+fn launch(path: &std::ffi::OsStr) -> Result<()> {
     #[link(name = "shell32")]
     unsafe extern "system" {
         fn ShellExecuteW(
@@ -79,7 +90,7 @@ pub fn open(job: &Job, file: bool) -> Result<()> {
             show: i32,
         ) -> isize;
     }
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let name: Vec<u16> = path.encode_wide().chain([0]).collect();
     let none = std::ptr::null();
     let result = unsafe { ShellExecuteW(0, none, name.as_ptr(), none, none, 1) };
     ensure!(

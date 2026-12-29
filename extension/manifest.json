@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Su Download Manager",
   "short_name": "SuDM",
-  "version": "0.2.14",
+  "version": "0.3.0",
   "description": "Nhận diện video, luồng phát, ảnh và âm thanh. Gửi liên kết bạn chọn đến SuDM trên máy tính.",
   "permissions": [
     "storage",

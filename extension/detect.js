@@ -6,6 +6,12 @@ function webUrl(value) {
     }
   } catch {}
 }
+function siteHost(url) {
+  return webUrl(url)?.hostname.replace(/\.$/, "") || "";
+}
+function suffixes(text = "") {
+  return [...new Set(text.toLowerCase().split(/[,\s;]+/).filter(Boolean).map((s) => s.replace(/^\*?\./, "")))];
+}
 function classify(url, type = "") {
   const parsed = webUrl(url);
   if (!parsed) return;
@@ -92,8 +98,37 @@ function mediaLabel(entry, number) {
   return prefix + " · " + short;
 }
 function mediaSize(size) {
-  if (!size) return "";
-  return size >= 1048576 ? (size / 1048576).toFixed(1) + " MB" : Math.ceil(size / 1024) + " KB";
+  if (!Number.isFinite(size) || size <= 0) return "";
+  if (size < 1024) return size + " B";
+  for (const unit of ["KB", "MB", "GB", "TB", "PB"]) {
+    size /= 1024;
+    if (size < 1024 || unit === "PB") return size.toFixed(1) + " " + unit;
+  }
+}
+// Shared between the extension popup and the closed shadow root over a player.
+// Only a deliberate click asks the paired app to inspect a source.
+async function showFormats(panel, entry, select, tabId) {
+  panel.textContent = "Đang dò chất lượng…";
+  try {
+    const result = await chrome.runtime.sendMessage({ action: "formats", entry, tabId });
+    if (!result?.ok) {
+      panel.textContent = result?.message || "Không dò được nguồn.";
+      return;
+    }
+    panel.textContent = result.live ? "Đang phát trực tiếp" : "Chọn định dạng tải";
+    if (result.unknownAudio) panel.append(" · Chưa rõ nguồn có tiếng");
+    for (const { label, output } of result.choices) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.onclick = (event) => {
+        if (event.isTrusted) select({ ...result.source, mode: "media", output, size: 0 });
+      };
+      panel.append(b);
+    }
+  } catch {
+    panel.textContent = "Không liên hệ được SuDM. Hãy thử lại.";
+  }
 }
 function videoSite(u) {
   if (/(^|\.)facebook\.com$/i.test(u?.hostname)) return "facebook";
