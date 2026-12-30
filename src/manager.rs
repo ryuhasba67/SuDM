@@ -1,4 +1,5 @@
 use crate::category::{self, Category, Route};
+use crate::convert::{self, Group, Target};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -69,7 +70,23 @@ impl Completion {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+struct Page {
+    url: String,
+    name: String,
+    local: Option<PathBuf>,
+}
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
+    #[serde(default)]
+    pub convert: Target,
+    #[serde(default)]
+    pub source_ext: String,
+    #[serde(skip)]
+    pub converting: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pages: Vec<Page>,
     #[serde(default)]
     pub priority: Priority,
     #[serde(default)]
@@ -145,7 +162,9 @@ pub struct Job {
 impl Job {
     pub fn conflicts(&self, url: &str, media: bool, output: crate::media::Output) -> bool {
         self.status != Done
-            && (self.url == url || self.replacement.as_deref() == Some(url))
+            && (self.url == url
+                || self.replacement.as_deref() == Some(url)
+                || self.pages.iter().any(|p| p.url == url))
             && self.media == media
             && self.output == output
     }
@@ -193,7 +212,7 @@ impl Job {
     }
     pub fn output_name(&self, detected: &str) -> String {
         let Some(name) = &self.custom_name else {
-            return clean_name(detected);
+            return self.convert.name(&clean_name(detected), detected);
         };
         let mut path = PathBuf::from(clean_name(name));
         if (self.media || path.extension().is_none())
@@ -201,7 +220,8 @@ impl Job {
         {
             path.set_extension(ext);
         }
-        clean_name(&path.to_string_lossy())
+        self.convert
+            .name(&clean_name(&path.to_string_lossy()), detected)
     }
     pub fn set_name(&mut self, name: String) {
         self.name = self.output_name(&name);
@@ -293,6 +313,8 @@ impl Settings {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Manager {
+    #[serde(default)]
+    pub recent_folders: Vec<PathBuf>,
     #[serde(skip)]
     pub power: Power,
     #[serde(skip)]
@@ -330,6 +352,10 @@ pub struct Manager {
 #[derive(Deserialize, Clone, Default)]
 pub struct Input {
     #[serde(skip)]
+    pub convert: Target,
+    #[serde(skip)]
+    pub local_file: Option<PathBuf>,
+    #[serde(skip)]
     pub priority: Priority,
     #[serde(skip)]
     pub limit_kib: u32,
@@ -360,6 +386,34 @@ pub struct Input {
     pub lane_limit: Option<usize>,
 }
 impl Input {
+    pub fn source_name(&self) -> String {
+        if let Ok(url) = parse_url(&self.url) {
+            if self.media(&url) {
+                self.preview(&url)
+            } else {
+                self.suggested(&url).unwrap_or_else(|| filename(&url))
+            }
+        } else {
+            self.filename.clone()
+        }
+    }
+    pub fn group(&self) -> Option<Group> {
+        if !self.issue.is_empty() {
+            return None;
+        }
+        if parse_url(&self.url).is_ok_and(|u| self.media(&u)) {
+            return Some(if self.output.audio_extension().is_some() {
+                Group::Audio
+            } else {
+                Group::Video
+            });
+        }
+        Group::of(&self.source_name())
+    }
+    pub fn destination_name(&self) -> String {
+        self.convert.name(&self.batch_name(), &self.source_name())
+    }
+
     pub fn batch_name(&self) -> String {
         parse_url(&self.url)
             .map(|url| self.preview(&url))
@@ -639,7 +693,7 @@ impl Manager {
             "Hãy tạm dừng trước khi sửa"
         );
         ensure!(
-            url.is_none() || !old.media,
+            url.is_none() || (!old.media && old.local_file.is_none() && old.pages.is_empty()),
             "Chỉ thay liên kết tải tệp trực tiếp"
         );
         ensure!(
@@ -676,7 +730,12 @@ impl Manager {
         live.scratch.clone_from(&changed.scratch);
         live.replacement = None;
         live.relocate = None;
+        let history = self.recent_folders.clone();
+        if old.relocate.is_some() {
+            self.remember_folder(&changed.folder);
+        }
         if let Err(e) = self.save() {
+            self.recent_folders = history;
             self.jobs[i] = old;
             return Err(e);
         }
@@ -696,6 +755,7 @@ impl Manager {
                 })
                 .context("Không tìm thấy thư mục tải xuống")?;
             Self {
+                recent_folders: vec![],
                 power: Default::default(),
                 global: Default::default(),
                 streams: Default::default(),
@@ -762,7 +822,7 @@ impl Manager {
                 };
             }
             j.timed_stop = false;
-            if j.status != Done && !j.media && j.route.is_some() {
+            if j.status != Done && !j.media && j.route.is_some() && j.convert == Target::Keep {
                 j.set_name(j.name.clone());
             }
         }
@@ -804,16 +864,13 @@ impl Manager {
             };
             input.url = url.to_string();
             let media = input.media(&url);
-            if self.jobs.iter().any(|j| {
-                (j.url == input.url || j.replacement.as_ref() == Some(&input.url))
-                    && j.media == media
-                    && j.output == input.output
-                    && j.status != Done
-            }) || self
-                .prompts
+            if self
+                .jobs
                 .iter()
-                .flatten()
-                .any(|p| p.url == input.url && p.media(&url) == media && p.output == input.output)
+                .any(|j| j.conflicts(&input.url, media, input.output))
+                || self.prompts.iter().flatten().any(|p| {
+                    p.url == input.url && p.media(&url) == media && p.output == input.output
+                })
             {
                 ensure!(batch, "Liên kết đã có trong SuDM");
                 input.issue = "Liên kết đã có trong SuDM".into();
@@ -849,6 +906,20 @@ impl Manager {
         self.refresh_limit();
         Ok(())
     }
+    fn remember_folder(&mut self, path: &Path) {
+        self.recent_folders
+            .retain(|old| !old.as_os_str().eq_ignore_ascii_case(path.as_os_str()));
+        self.recent_folders.insert(0, path.to_owned());
+        self.recent_folders.truncate(10);
+    }
+    pub fn clear_folders(&mut self) -> Result<()> {
+        let old = std::mem::take(&mut self.recent_folders);
+        if let Err(e) = self.save() {
+            self.recent_folders = old;
+            return Err(e);
+        }
+        Ok(())
+    }
     pub fn add_as(&mut self, input: Input, choice: Option<usize>) -> Result<()> {
         self.add_batch(vec![input], choice).map(|_| ())
     }
@@ -858,18 +929,40 @@ impl Manager {
         ensure!(!self.closing, "SuDM đang đóng");
         let before = self.jobs.len();
         let mut errors = Vec::new();
+        let history = self.recent_folders.clone();
+        let mut merge: Option<usize> = None;
         for (i, input) in inputs.iter().enumerate() {
             if let Err(e) = self.insert_job(input, choice) {
                 if count == 1 {
                     return Err(e);
                 }
                 errors.push(format!("{}. {} — {e}", i + 1, input.batch_name()));
+                continue;
+            }
+            if let Some(path) = &input.custom_folder {
+                self.remember_folder(path);
+            }
+            if input.convert == Target::Merge {
+                if let Some(index) = merge {
+                    let next = self.jobs.remove(0);
+                    let first = &mut self.jobs[index];
+                    first.pages.push(Page {
+                        url: next.url,
+                        name: input.source_name(),
+                        local: next.local_file,
+                    });
+                } else {
+                    merge = Some(0);
+                }
+            } else if let Some(index) = &mut merge {
+                *index += 1;
             }
         }
         let added = self.jobs.len() - before;
         if added > 0
             && let Err(e) = self.save()
         {
+            self.recent_folders = history;
             self.jobs.drain(..added);
             return Err(e);
         }
@@ -883,16 +976,39 @@ impl Manager {
     }
     fn insert_job(&mut self, input: &Input, choice: Option<usize>) -> Result<()> {
         ensure!(input.issue.is_empty(), "{}", input.issue);
-        let url = parse_url(input.url.trim())?;
-        let media = input.media(&url);
+        let (url, media, auto_mode) = if let Some(path) = &input.local_file {
+            ensure!(
+                path.is_absolute() && input.convert.needed(&input.filename),
+                "Tệp cục bộ phải có định dạng đích khác."
+            );
+            ensure!(
+                !self
+                    .jobs
+                    .iter()
+                    .any(|j| j.status != Done && j.local_file.as_ref() == Some(path)),
+                "Tệp đã có trong hàng đợi"
+            );
+            (String::new(), false, false)
+        } else {
+            let url = parse_url(input.url.trim())?;
+            let media = input.media(&url);
+            ensure!(
+                !self
+                    .jobs
+                    .iter()
+                    .any(|j| j.conflicts(url.as_str(), media, input.output)),
+                "Liên kết đã có trong hàng đợi"
+            );
+            (url.to_string(), media, input.allow_page_fallback(&url))
+        };
         ensure!(
-            !self
-                .jobs
-                .iter()
-                .any(|j| j.conflicts(url.as_str(), media, input.output)),
-            "Liên kết đã có trong hàng đợi"
+            input.convert == Target::Keep
+                || input
+                    .group()
+                    .is_some_and(|g| g.choices().contains(&input.convert)),
+            "Định dạng không phù hợp với nguồn"
         );
-        let name = input.preview(&url);
+        let name = input.destination_name();
         if let Some(custom) = &input.custom_name {
             ensure!(
                 !custom.is_empty() && custom == &clean_name(custom),
@@ -917,7 +1033,7 @@ impl Manager {
             (s.folder.clone(), String::new())
         };
         let scratch = (!s.temp.as_os_str().is_empty()).then(|| s.temp.clone());
-        let auto_mode = input.allow_page_fallback(&url);
+
         let local = bandwidth::Bucket::default();
         local.set(u64::from(input.limit_kib) * 1024);
         self.jobs.insert(
@@ -929,7 +1045,12 @@ impl Manager {
                 priority: input.priority,
                 id: Uuid::new_v4().to_string(),
                 file_stamp: None,
-                url: url.to_string(),
+                convert: input.convert,
+                converting: None,
+                source_ext: convert::extension(&input.source_name()),
+                local_file: input.local_file.clone(),
+                pages: vec![],
+                url,
                 source_page: input.source_page.as_deref().and_then(source_page),
                 resumable: None,
                 replacement: None,
@@ -937,8 +1058,12 @@ impl Manager {
                 retries: 0,
                 retry_at: None,
                 name,
-                suggested_name: input.suggested(&url),
-                custom_name: input.custom_name.clone(),
+                suggested_name: parse_url(&input.url).ok().and_then(|u| input.suggested(&u)),
+                custom_name: if input.convert == Target::Merge {
+                    Some(input.destination_name())
+                } else {
+                    input.custom_name.clone()
+                },
                 auto_mode,
                 folder: input.custom_folder.clone().unwrap_or(folder),
                 category,
@@ -1082,6 +1207,7 @@ pub fn schedule(shared: Shared) {
                     let mut m = shared.lock().unwrap();
                     let mut completed = None;
                     if let Some(job) = m.jobs.iter_mut().find(|o| o.id == j.id) {
+                        job.converting = None;
                         job.stop_timer(ended);
                         job.reset_speed();
                         match result {
@@ -1094,6 +1220,8 @@ pub fn schedule(shared: Shared) {
                                 job.bytes = len;
                                 job.total = len;
                                 job.status = Done;
+                                job.pages.clear();
+                                job.local_file = None;
                                 job.timed_stop = false;
                                 job.completed_at = completed_at;
                                 job.record_file();
@@ -1127,41 +1255,44 @@ pub fn schedule(shared: Shared) {
         }
     });
 }
-fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, PathBuf, String)> {
+pub(crate) fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, PathBuf, String)> {
     let mut current = j.clone();
     if let Some(folder) = current.relocate.take() {
         crate::direct::relocate(m, &mut current, folder)?;
     }
-    let j = &current;
-    let choose = |path: &Path, alt: &str, replace| collision::ask(m, j, path, alt, replace);
-    fs::create_dir_all(j.work()).context("Không tạo được thư mục tải")?;
-    let (file, name) = if j.media {
-        if j.total > 0 {
-            crate::space::check(j, &j.name, j.total, 0)?;
+    fs::create_dir_all(current.work()).context("Không tạo được thư mục tải")?;
+    let (file, name) = if let Some(path) = &current.local_file {
+        (
+            path.clone(),
+            path.file_name()
+                .context("Tên tệp không hợp lệ")?
+                .to_string_lossy()
+                .into_owned(),
+        )
+    } else if current.media {
+        if current.total > 0 {
+            crate::space::check(&current, &current.name, current.total, 0)?;
         }
-        crate::media::download(m, j, lanes)?
+        crate::media::download(m, &current, lanes)?
     } else {
-        match crate::direct::download(m, j, lanes) {
+        match crate::direct::download(m, &current, lanes) {
             Err(err)
-                if j.auto_mode
-                    && j.replacement.is_none()
-                    && j.bytes == 0
+                if current.auto_mode
+                    && current.replacement.is_none()
+                    && current.bytes == 0
                     && err.is::<crate::direct::MediaPage>() =>
             {
-                j.check()?;
-                let mut video = j.clone();
-                video.media = true;
+                current.check()?;
+                current.media = true;
                 update(m, j, |job| job.media = true);
-                let (path, name) = crate::media::download(m, &video, lanes)?;
-                video.check()?;
-                return finish(&video, path, &name, &choose);
+                crate::media::download(m, &current, lanes)?
             }
             other => other?,
         }
     };
-    j.check()?;
-    if j.replacement.is_some() {
-        let live = m
+    current.check()?;
+    if current.replacement.is_some() {
+        current = m
             .lock()
             .unwrap()
             .jobs
@@ -1169,9 +1300,52 @@ fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, PathBuf, Strin
             .find(|x| x.id == j.id)
             .cloned()
             .context("Không tìm thấy lượt tải")?;
-        return finish(&live, file, &name, &choose);
     }
-    finish(j, file, &name, &choose)
+    let j = &current;
+    let choose = |path: &Path, alt: &str, replace| {
+        if let Some(source) = &j.local_file
+            && files::stamp(source).ok() == files::stamp(path).ok()
+        {
+            return Ok(Decision::KeepBoth);
+        }
+        collision::ask(m, j, path, alt, replace)
+    };
+    if !j.convert.needed(&name) {
+        ensure!(j.local_file.is_none(), "Tệp đã đúng định dạng.");
+        if j.convert != Target::Keep {
+            update(m, j, |x| x.source_ext = convert::extension(&name));
+        }
+        return finish(j, file, &name, &choose);
+    }
+    let mut files = vec![(file, name.clone())];
+    for (i, page) in j.pages.iter().enumerate() {
+        j.check()?;
+        let item = if let Some(path) = &page.local {
+            (path.clone(), page.name.clone())
+        } else {
+            let mut part = j.clone();
+            part.url = page.url.clone();
+            part.suggested_name = Some(page.name.clone());
+            part.scratch = Some(j.work().join(i.to_string()));
+            part.resumable = None;
+            fs::create_dir_all(part.work())?;
+            crate::direct::download(m, &part, lanes)
+                .with_context(|| format!("Không tải được ảnh thứ {}", i + 2))?
+        };
+        files.push(item);
+    }
+    let dir = j.work().join(Uuid::new_v4().to_string());
+    fs::create_dir(&dir)?;
+    let result = convert::run(m, j, &files, &dir)
+        .context("Không đổi được định dạng")
+        .and_then(|output| {
+            j.check()?;
+            finish(j, output, &name, &choose)
+        });
+    if result.is_err() {
+        let _ = fs::remove_dir_all(dir);
+    }
+    result
 }
 pub(crate) fn finish(
     j: &Job,

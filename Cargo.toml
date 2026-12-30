@@ -12,6 +12,8 @@ winit = {version="0.30",default-features=false,features=["rwh_06"]}
 softbuffer = {version="0.4",default-features=false}
 egui_software_backend = {version="0.0.3",default-features=false,features=["std"]}
 bytemuck = "1.25"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "ico"] }
+pdf-writer = "0.14"
 
 tiny_http = "0.12"
 reqwest = { version = "0.12", default-features=false, features=["blocking","rustls-tls"] }

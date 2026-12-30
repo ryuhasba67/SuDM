@@ -1,4 +1,5 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+mod convert;
 mod direct;
 mod manager;
 mod media;

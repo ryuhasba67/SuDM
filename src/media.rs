@@ -400,6 +400,12 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         "Vị trí đầu ra không hợp lệ"
     );
     let file = if j.output.audio_extension().is_some() {
+        if j.output == Output::Mp3 || j.convert != crate::convert::Target::Keep {
+            update(m, j, |job| {
+                job.converting = Some(0.);
+                job.reset_speed();
+            });
+        }
         formats::extract_audio(j, &file)?
     } else {
         file

@@ -220,7 +220,9 @@ impl Desktop {
             }
         }
         let waiting = m.settings.daily.filter(|d| !d.contains(Daily::now()));
-        let state = if running > 0 {
+        let state = if first.is_some_and(|j| j.converting.is_some()) {
+            "Đang đổi định dạng".into()
+        } else if running > 0 {
             format!("{running} đang tải  ·  {queued} chờ")
         } else if queued > 0
             && let Some(d) = waiting
@@ -262,7 +264,9 @@ impl Desktop {
                     c.sub,
                 );
                 if let Some(j) = job {
-                    let progress = if j.total > 0 || j.status == Done {
+                    let progress = if j.converting == Some(0.) {
+                        "…".to_string()
+                    } else if measurable(j) {
                         format!("{:.1}%", 100. * pct(j))
                     } else {
                         bytes(j.bytes)
@@ -281,7 +285,7 @@ impl Desktop {
                         font(12.),
                         c.fg,
                     );
-                    bar(ui, rect(14., 72., right - 14., 6.), pct(j), c);
+                    job_bar(ui, rect(14., 72., right - 14., 6.), j, c);
                 } else {
                     text(
                         p,

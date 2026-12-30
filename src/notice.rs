@@ -148,7 +148,11 @@ fn show(shared: Shared, job: Job) -> Result<()> {
     register()?;
     let mut toast = Toast::new();
     toast
-        .text1("Tải xuống hoàn tất")
+        .text1(if job.convert.needed(&format!("file.{}", job.source_ext)) {
+            format!("Hoàn tất · {}", job.convert.label())
+        } else {
+            "Tải xuống hoàn tất".into()
+        })
         .text2(job.name.clone())
         .action(Action::new("Mở tệp", "open", ""))
         .action(Action::new("Mở thư mục", "folder", ""));

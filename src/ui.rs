@@ -9,6 +9,7 @@ use egui::*;
 use std::{path::PathBuf, time::Duration};
 
 mod bulk;
+mod conversion;
 mod dialog;
 mod download_form;
 mod preferences;
@@ -254,7 +255,41 @@ impl TableColumns {
         }
     }
 }
+fn job_bar(ui: &Ui, r: Rect, j: &Job, c: Palette) {
+    bar(ui, r, pct(j), c);
+    if j.converting == Some(0.) {
+        let t = ui.input(|i| i.time) as f32;
+        let x = r.left() + r.width() * 0.33 * (1. + (t * 3.).sin());
+        ui.painter()
+            .rect_filled(rect(x, r.top(), r.width() * 0.34, r.height()), 4., c.gold);
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+    }
+}
+fn measurable(j: &Job) -> bool {
+    j.converting
+        .map_or(j.total > 0 || j.status == Done, |v| v > 0.)
+}
+fn conversion_label(j: &Job) -> String {
+    let source = crate::convert::display_ext(&j.source_ext);
+    let dest = crate::convert::display_ext(&crate::convert::extension(&j.name));
+    if j.convert == crate::convert::Target::Keep && j.output == crate::media::Output::Mp3 {
+        "Tách âm thanh MP3".into()
+    } else if j.convert == crate::convert::Target::Compress {
+        format!("Nén nhẹ → {dest}")
+    } else if j.convert == crate::convert::Target::Merge {
+        "Gộp PDF".into()
+    } else if !j.convert.needed(&format!("file.{source}")) {
+        format!("Giữ nguyên {source}")
+    } else if source.is_empty() {
+        format!("Đổi sang {dest}")
+    } else {
+        format!("{source} → {dest}")
+    }
+}
 fn pct(j: &Job) -> f32 {
+    if let Some(progress) = j.converting {
+        return progress;
+    }
     if j.status == Done {
         1.
     } else if j.total == 0 {
@@ -319,6 +354,7 @@ pub struct Desktop {
     pub manager: Shared,
     pub standalone: bool,
     pub dialog_height: f32,
+    pub center_popup: bool,
     pub dialog_max: f32,
     pub inline_prompts: bool,
     pub exiting: bool,
@@ -340,7 +376,6 @@ pub struct Desktop {
     cap: u32,
     url: String,
     mode: usize,
-    lane_limit: usize,
     choice: Option<usize>,
     custom_folder: Option<PathBuf>,
     expanded: bool,
@@ -356,7 +391,11 @@ impl Desktop {
         let mut defs = FontDefinitions::default();
         let fonts =
             PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
-        for (k, file) in [("normal", "segoeui.ttf"), ("strong", "seguisb.ttf")] {
+        for (k, file) in [
+            ("normal", "segoeui.ttf"),
+            ("strong", "seguisb.ttf"),
+            ("symbols", "seguisym.ttf"),
+        ] {
             if let Ok(b) = std::fs::read(fonts.join(file)) {
                 defs.font_data
                     .insert(k.into(), FontData::from_owned(b).into());
@@ -367,6 +406,12 @@ impl Desktop {
                 .get_mut(&FontFamily::Proportional)
                 .unwrap()
                 .insert(0, "normal".into())
+        }
+        if defs.font_data.contains_key("symbols") {
+            defs.families
+                .get_mut(&FontFamily::Proportional)
+                .unwrap()
+                .push("symbols".into());
         }
         let mut strong = defs.families[&FontFamily::Proportional].clone();
         if defs.font_data.contains_key("strong") {
@@ -395,6 +440,7 @@ impl Desktop {
             manager,
             standalone: false,
             dialog_height: 490.,
+            center_popup: false,
             dialog_max: 660.,
             inline_prompts: false,
             online,
@@ -416,7 +462,6 @@ impl Desktop {
             cap: 0,
             url: String::new(),
             mode: 0,
-            lane_limit: 8,
             choice: None,
             custom_folder: None,
             expanded: false,
@@ -460,7 +505,6 @@ impl Desktop {
         self.show_url = false;
         self.url.clear();
         self.mode = 0;
-        self.lane_limit = self.manager.lock().unwrap().settings.lanes.clamp(1, 16);
         self.choice = None;
         self.custom_folder = None;
         self.show(Dialog::Add)
@@ -486,6 +530,7 @@ impl Desktop {
                 self.add_dialog();
                 self.url = inputs[0].url.clone();
                 self.browser = inputs;
+                self.center_popup = true;
             }
         }
         let (settings, warning, collision) = {
@@ -1222,6 +1267,8 @@ impl Desktop {
         }
         let sub = if !j.error.is_empty() {
             j.error.clone()
+        } else if j.convert != crate::convert::Target::Keep {
+            conversion_label(j)
         } else if let Some(time) = remaining_time(j) {
             format!("Còn khoảng {time}")
         } else if let Some(start) = waiting
@@ -1279,10 +1326,15 @@ impl Desktop {
                 Queued if waiting.is_some() => "Chờ lịch tải",
                 Queued if j.retry_at.is_some() => "Chờ thử lại",
                 Running if j.replacement.is_some() || j.relocate.is_some() => "Đang kiểm tra",
+                Running if j.converting.is_some() => "Đang đổi định dạng",
                 Running if j.total > 0 && j.bytes >= j.total => "Hoàn thiện",
                 _ => MENU[status(j)].1,
             };
-            let reserved = if j.total > 0 { 34. } else { 0. };
+            let reserved = if measurable(j) && (j.converting.is_none() || prog >= 150.) {
+                34.
+            } else {
+                0.
+            };
             clipped(
                 p,
                 rect(cols.status, y - 20., prog - reserved, 22.),
@@ -1290,7 +1342,7 @@ impl Desktop {
                 font(12.),
                 color,
             );
-            if j.total > 0 {
+            if reserved > 0. {
                 p.text(
                     pos2(cols.status + prog, y - 9.),
                     Align2::RIGHT_CENTER,
@@ -1299,10 +1351,10 @@ impl Desktop {
                     c.sub,
                 );
             }
-            bar(
+            job_bar(
                 ui,
                 rect(cols.status, y + 7., prog, 5.),
-                pct(j),
+                j,
                 Palette { gold: color, ..c },
             );
         }

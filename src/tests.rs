@@ -3,6 +3,7 @@ use crate::manager::{clean_name, is_media, parse_url};
 use std::path::PathBuf;
 use uuid::Uuid;
 struct Sandbox(PathBuf);
+mod conversion;
 mod timing;
 
 #[test]
@@ -347,16 +348,24 @@ fn desktop_bulk_and_bandwidth() -> Result<()> {
     frame(vec![Event::Paste("https://example.org/a.zip\nhttps://EXAMPLE.ORG/a.zip#x\nfile:///tmp\nhttps://example.org/b.jpg".into())]);
     assert!(frame(vec![]).contains_key("2 mới  ·  1 trùng  ·  1 không hợp lệ"));
     click!("Đánh số từ 001");
+    assert!(!frame(vec![]).contains_key("Cao"));
+    click!("Cài đặt nâng cao");
+    for _ in 0..12 {
+        frame(vec![]);
+    }
+    click!("16");
     click!("Cao");
+    click!("Cài đặt nâng cao");
+    for _ in 0..12 {
+        frame(vec![]);
+    }
     click!("Xếp hàng để tải sau · Chờ bấm Tiếp tục");
     click!("Xếp hàng");
     let q = m.lock().unwrap();
     assert_eq!(q.jobs.len(), 2);
-    assert!(
-        q.jobs
-            .iter()
-            .all(|j| j.status == Status::Paused && j.priority == crate::manager::Priority::High)
-    );
+    assert!(q.jobs.iter().all(|j| j.status == Status::Paused
+        && j.priority == crate::manager::Priority::High
+        && j.lane_limit == Some(16)));
     assert_eq!(q.jobs[1].output_name("a.zip"), "001.zip");
     assert_eq!(q.jobs[0].output_name("b.jpg"), "002.jpg");
     drop(q);
@@ -1077,6 +1086,11 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
         }
         frame(vec![])
     };
+    assert!(labels.contains(&"Cài đặt nâng cao") && !labels.contains(&"Số luồng tối đa"));
+    click(&mut frame, &out, "Cài đặt nâng cao");
+    for _ in 0..12 {
+        out = frame(vec![]);
+    }
     for label in ["recording.mkv", "16", "Bắt đầu tải"] {
         out = click(&mut frame, &out, label);
     }
@@ -1088,11 +1102,11 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     drop(q);
     assert_eq!(tmp.queue().lock().unwrap().jobs[0].lane_limit, Some(16));
     let body = r#"[
-        {"url":"https://example.org/0.jpg","mode":"direct"},
-        {"url":"https://example.org/1.jpg"},{"url":"https://example.org/2.jpg"},
-        {"url":"https://example.org/3.jpg"},{"url":"https://example.org/4.jpg"},
-        {"url":"https://example.org/5.jpg"},{"url":"https://example.org/6.jpg"},
-        {"url":"https://example.org/7.jpg"},{"url":"https://example.org/8.jpg"},
+        {"url":"https://example.org/0.webp","mode":"direct"},
+        {"url":"https://example.org/1.webp"},{"url":"https://example.org/2.webp"},
+        {"url":"https://example.org/3.webp"},{"url":"https://example.org/4.webp"},
+        {"url":"https://example.org/5.webp"},{"url":"https://example.org/6.webp"},
+        {"url":"https://example.org/7.webp"},{"url":"https://example.org/8.webp"},
         {"url":"https://example.org/9.jpg"}
     ]"#;
     let mut group = tiny_http::TestRequest::new()
@@ -1111,10 +1125,36 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
             .iter()
             .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="10 tệp đã chọn"))
     );
+    let has = |out: &egui::FullOutput, name: &str| {
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==name))
+    };
+    assert!(has(&out, "Cài đặt nâng cao") && !has(&out, "Số luồng tối đa"));
+    assert!(has(&out, "3.webp") && !has(&out, "4.webp"));
+    let _ = frame(vec![]);
+    let out = frame(vec![]);
+    click(&mut frame, &out, "Xem thêm");
+    frame(vec![]);
+    let out = frame(vec![]);
+    assert!(has(&out, "6.webp") && has(&out, "Thu gọn"));
+    click(&mut frame, &out, "Thu gọn");
+    frame(vec![]);
+    let out = frame(vec![]);
+    assert!(!has(&out, "4.webp"));
+    click(&mut frame, &out, "Giữ nguyên");
+    let out = frame(vec![]);
+    let out = click(&mut frame, &out, "JPG");
+    assert!(has(&out, "Đổi 9 tệp  ·  Giữ nguyên 1 tệp"));
     click(&mut frame, &out, "Bắt đầu tải");
     let q = m.lock().unwrap();
     assert!(q.prompts.is_empty() && q.pending.is_none());
     assert_eq!(q.jobs.len(), 11);
+    assert!(
+        q.jobs[..10]
+            .iter()
+            .all(|j| j.name.ends_with(".jpg") && j.convert == crate::convert::Target::Jpg)
+    );
     assert!(
         q.jobs[..10]
             .iter()
@@ -1135,13 +1175,13 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     }
     m.lock().unwrap().prompt(vec![
         input("https://example.org/new.jpg"),
-        input("https://example.org/1.jpg"),
+        input("https://example.org/1.webp"),
     ])?;
     frame(vec![]);
     let out = frame(vec![]);
     click(&mut frame, &out, "Bắt đầu tải");
     let out = frame(vec![]);
-    for label in ["Đã thêm 1/2 tệp", "2. 1.jpg"] {
+    for label in ["Đã thêm 1/2 tệp", "2. 1.webp"] {
         assert!(out.shapes.iter().any(
             |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with(label))
         ));

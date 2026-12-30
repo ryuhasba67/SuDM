@@ -8,6 +8,7 @@ pub(super) struct Options {
     id: String,
     priority: Priority,
     limit: u32,
+    lanes: Option<usize>,
 }
 fn rate(ui: &mut Ui, limit: &mut u32) {
     ui.add(DragValue::new(limit).range(0..=1_048_576).suffix(" KiB/s"))
@@ -17,7 +18,29 @@ fn rate(ui: &mut Ui, limit: &mut u32) {
     }
 }
 impl Options {
-    pub(super) fn fields(&mut self, ui: &mut Ui) {
+    pub(super) fn advanced(&mut self, ui: &mut Ui, default_lanes: usize, c: Palette) {
+        let mut lanes = self.lanes.unwrap_or(default_lanes.clamp(1, 16));
+        CollapsingHeader::new("Cài đặt nâng cao")
+            .open(self.lanes.is_none().then_some(false))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    download_form::caption(ui, "network", "Số luồng tối đa", c);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        for n in [16, 8, 4] {
+                            ui.selectable_value(&mut lanes, n, n.to_string());
+                        }
+                        ui.spacing_mut().slider_width = 161.;
+                        ui.add(Slider::new(&mut lanes, 1..=16)).on_hover_text(
+                            "Giới hạn cho mỗi tệp. Số luồng thực tế tùy kích thước tệp và máy chủ.",
+                        );
+                    });
+                });
+                ui.add_space(4.);
+                self.fields(ui);
+            });
+        self.lanes = Some(lanes);
+    }
+    fn fields(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label("Ưu tiên");
             for (p, t) in [
@@ -34,6 +57,7 @@ impl Options {
         });
     }
     pub(super) fn apply(&self, input: &mut Input) {
+        input.lane_limit = self.lanes;
         input.limit_kib = self.limit;
         input.priority = self.priority;
     }
@@ -45,6 +69,7 @@ impl Desktop {
                 id: j.id.clone(),
                 priority: j.priority,
                 limit: j.limit_kib,
+                lanes: j.lane_limit,
             };
         }
         ui.collapsing("Ưu tiên và tốc độ", |ui| {
@@ -148,6 +173,8 @@ fn bulk_txt_limits_and_duplicates() -> Result<()> {
 }
 #[derive(Default)]
 pub(super) struct Bulk {
+    pub(super) expanded: bool,
+    pub(super) targets: [crate::convert::Target; 5],
     text: String,
     prefix: String,
     numbered: bool,
@@ -300,25 +327,11 @@ impl Bulk {
         if !self.issue.is_empty() {
             ui.colored_label(c.red, &self.issue);
         }
-        ui.horizontal(|ui| {
-            if ui.button("Chọn thư mục…").clicked()
-                && let Some(p) = rfd::FileDialog::new().pick_folder()
-            {
-                self.folder = Some(p);
-            }
-            if self.folder.is_some() && ui.button("Đặt lại").clicked() {
-                self.folder = None;
-            }
-            ui.add(
-                Label::new(
-                    self.folder
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "Theo cài đặt tải xuống".into()),
-                )
-                .truncate(),
-            );
-        });
+        let (default, lanes) = {
+            let q = manager.lock().unwrap();
+            (q.settings.folder.clone(), q.settings.lanes)
+        };
+        conversion::folder(ui, manager, &mut self.folder, &default, true, c);
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.numbered, "Đánh số từ 001");
             if self.numbered {
@@ -329,7 +342,7 @@ impl Bulk {
                 );
             }
         });
-        opts.fields(ui);
+        opts.advanced(ui, lanes, c);
         ui.checkbox(&mut self.hold, "Xếp hàng để tải sau · Chờ bấm Tiếp tục");
         let fresh = self.fresh(&manager.lock().unwrap().jobs);
         hint(
@@ -342,6 +355,9 @@ impl Bulk {
             ),
             c,
         );
-        self.inputs(fresh, opts)
+        let mut items = self.inputs(fresh, opts)?;
+        conversion::groups(ui, &mut items, &mut self.targets, c);
+        conversion::requirements(ui, &items, c);
+        Ok(items)
     }
 }

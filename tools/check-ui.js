@@ -14,6 +14,8 @@ for (
     ["stream", "video/mp4", "Video"],
     ["v.aac", "", "Âm thanh"],
     ["s.JPG?size=5", "", "Ảnh"],
+    ["icon.ico", "", "Ảnh"],
+    ["opaque", "image/heic", "Ảnh"],
     ["seg.ts", "video/mp2t", undefined],
     ["v.m4s", "video/mp4", undefined],
   ]

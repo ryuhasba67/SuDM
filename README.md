@@ -5,13 +5,39 @@ Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và và
 ## Chạy bản portable
 
 1. Giải nén trọn thư mục SuDM vào vị trí cố định. Mở **SuDM.exe**. Giữ hai thư mục **bin** và **extension** cạnh tệp EXE. Giao diện được vẽ trực tiếp bằng Rust, không cần WebView2.
-2. Mở **Cài đặt** để chọn nơi lưu, số luồng mỗi tệp (mặc định 8, tối đa 16), số tệp đồng thời (mặc định 3, tối đa 6) và trần độ phân giải video. Ngay trong hộp thoại thêm tệp, kéo thanh chọn 1–16 luồng hoặc bấm nhanh **4**, **8**, **16**. Số luồng này chỉ áp dụng cho một tệp và được lưu khi tạm dừng. Tệp đã tải một phần tiếp tục theo các đoạn cũ khi máy chủ cho phép.
+2. Mở **Cài đặt** để chọn nơi lưu, số luồng mỗi tệp (mặc định 8, tối đa 16), số tệp đồng thời (mặc định 3, tối đa 6) và trần độ phân giải video. Trong hộp thoại thêm tệp, mở **Cài đặt nâng cao**, kéo thanh chọn 1–16 luồng hoặc bấm nhanh **4**, **8**, **16**. Giới hạn áp dụng cho từng tệp trong lượt tải và được lưu khi tạm dừng. Tệp đã tải một phần tiếp tục theo các đoạn cũ khi máy chủ cho phép.
 3. Chọn **Thêm liên kết** hoặc Ctrl+N, dán URL, sửa tên tệp nếu cần rồi chọn **Bắt đầu tải**. Khi mở từ trình duyệt, bấm biểu tượng liên kết ở góc trên phải để xem hoặc sửa URL.
 4. Bấm tên tệp để xem chi tiết hoặc lỗi. Dùng Ctrl+F để tìm. Icon thư mục mở vị trí tệp. Nếu chưa bật lịch tải, sau khi thoát SuDM hãy mở lại và nhấn **Tiếp tục** để tải tiếp.
 
 Khi gỡ một mục hoàn tất, SuDM mặc định giữ tệp. Muốn xóa vĩnh viễn, kiểm tra tên và thư mục, đánh dấu **Xóa cả tệp trên ổ đĩa** rồi chọn **Gỡ và xóa tệp**. Tệp không qua Thùng rác. Với lượt tải mới, SuDM kiểm tra mã định danh, thời gian sửa và dung lượng trước khi xóa. Lịch sử cũ chỉ có tên, thư mục và dung lượng. Nếu tệp không còn ở đó, bỏ dấu chọn để chỉ gỡ mục. **Xóa lịch sử hoàn tất** luôn giữ tệp trên ổ đĩa. Gỡ lượt tải dở chỉ dọn các phần tải tạm của lượt đó.
 
-Trong **Thêm liên kết** và hộp thoại nhận từ trình duyệt, **Lưu vào** mặc định theo danh mục. Bấm đường dẫn để chọn thư mục riêng cho lượt này. SuDM giữ nơi đã chọn khi nhận tên mới hoặc tiếp tục tải. Bấm mũi tên quay lại cạnh đường dẫn hoặc đổi danh mục để dùng lại thư mục theo danh mục.
+## Hộp thoại tải và thư mục gần đây
+
+Hộp thoại tải từ trình duyệt mở ở giữa màn hình. Bạn có thể kéo cửa sổ đến vị trí khác. Khi nội dung thay đổi, SuDM giữ vị trí bạn vừa kéo. Lượt mới lại mở ở giữa màn hình.
+
+- **Cài đặt nâng cao** mặc định thu gọn mỗi khi mở hộp thoại tải đơn hoặc tải hàng loạt. Mở mục này để chỉnh **Số luồng tối đa**, **Ưu tiên** và **Tốc độ mỗi tệp**. Thu gọn lại hoặc đổi số dòng đang xem vẫn giữ các giá trị đã chọn cho lượt tải hiện tại.
+- **Lưu vào** mặc định theo danh mục. Bấm đường dẫn hoặc mũi tên xuống để chọn nhanh một trong 10 thư mục đã dùng gần nhất. Nếu danh sách trống, SuDM mở trình chọn thư mục.
+- Bấm **…** để chọn thư mục khác. Bấm mũi tên quay lại hoặc đổi danh mục để dùng lại vị trí tự động. Thư mục chọn riêng được giữ khi tên tệp thay đổi hoặc khi tải tiếp.
+- Tải đơn và tải hàng loạt dùng chung danh sách. SuDM ghi nhớ thư mục đã chọn khi thêm lượt tải thành công hoặc khi đổi nơi lưu thành công. Thư mục vừa dùng đứng đầu và không lặp lại. Bấm **Xóa lịch sử thư mục** để xóa danh sách này. Các tệp, lượt tải và thư mục trên ổ đĩa vẫn được giữ.
+
+## Đổi định dạng sau khi tải
+
+Chọn **Đổi định dạng** cạnh tên tệp. Mặc định là **Giữ nguyên**. Dòng **Sẽ lưu** cho biết tên dự kiến. Khi dùng phân loại tự động, SuDM xét tên đầu ra, chẳng hạn video đổi sang MP3 được lưu trong Music. Nếu SuDM chưa nhận ra loại tệp, hãy chờ dò thông tin. Tệp không thuộc các nhóm dưới đây vẫn tải bình thường.
+
+| Nguồn | Lựa chọn |
+| --- | --- |
+| PNG, JPG, JPEG, WebP, HEIC, BMP, ICO | JPG, PNG, WebP, PDF, Gộp PDF, Nén nhẹ |
+| MP4, MKV, MOV, AVI, WebM | MP4, MP3, WAV, M4A, GIF, Nén nhẹ |
+| MP3, WAV, M4A, FLAC, OGG | MP3, WAV, M4A, Nén nhẹ |
+| PDF | Word (DOCX) |
+| DOCX, XLSX, PPTX | PDF |
+
+- **Tải hàng loạt** cho phép chọn riêng theo nhóm trong hộp thoại trình duyệt và **Thêm nhiều liên kết**. Hộp thoại trình duyệt hiện tối đa 4 dòng. Bấm **Xem thêm** để xem tối đa 7 dòng, cuộn trong danh sách nếu còn tệp, hoặc bấm **Thu gọn**. Các dòng ẩn vẫn được xử lý. Bấm **×** để bỏ một mục trước khi tải.
+- Nếu chọn JPG cho 3 ảnh WebP và 1 ảnh JPG, SuDM đổi 3 ảnh WebP và lưu nguyên nội dung ảnh JPG. JPG và JPEG được coi là cùng định dạng. Trong hộp thoại tải nhiều tệp từ trình duyệt, có thể kéo thêm tệp từ Explorer. SuDM chỉ xử lý tệp cục bộ cần đổi hoặc gộp. Tệp kéo vào được giữ tại vị trí gốc. Nếu nén trùng tên với tệp gốc trong cùng thư mục, SuDM thêm số vào tên bản nén.
+- **PDF** tạo một tệp cho mỗi ảnh. **Gộp PDF** tạo một tài liệu theo thứ tự danh sách, lấy tên ảnh đầu tiên. Ảnh trong PDF dùng JPEG nền trắng. Đổi ảnh có độ trong suốt sang JPG cũng dùng nền trắng. Mỗi ảnh sau giải mã được giới hạn ở 256 MiB.
+- **Nén nhẹ** xuất ảnh WebP, video MP4 hoặc âm thanh MP3. Dung lượng thực tế phụ thuộc nguồn và có thể tăng. Nén và chuyển mã có thể làm giảm chất lượng. GIF không có tiếng. Để tách âm thanh, video phải có luồng âm thanh.
+- FFmpeg và FFprobe đi kèm xử lý video, âm thanh, HEIC và nén ảnh. Đổi PDF và tài liệu Office cần cài **LibreOffice** ở vị trí mặc định trên Windows, gồm Writer, Calc và Impress. PDF sang DOCX có thể thay đổi bố cục. SuDM không nhận dạng chữ trong ảnh quét.
+- SuDM chuyển đổi cục bộ trong thư mục tạm. Cần đủ chỗ cho cả nguồn và kết quả. Sau khi tải xong, dòng trạng thái chuyển sang **Đang đổi định dạng** với thanh tiến trình riêng. Khi chưa đo được phần trăm, thanh chạy liên tục. Chỉ sau khi lưu thành công, SuDM mới báo **Hoàn tất**, gửi thông báo Windows nếu đã bật và cho phép mở tệp kết quả. SuDM chỉ lưu bản đã đổi ở đích. Nếu có lỗi, mở chi tiết để xem nguyên nhân. Bấm **Tiếp tục** để thử lại, một số nguồn có thể phải tải lại.
 
 ## Theo dõi lượt tải
 
@@ -31,9 +57,9 @@ Khi biết dung lượng và tốc độ, SuDM ước tính thời gian còn l�
 
 Bấm **Thêm nhiều liên kết** hoặc Ctrl+Shift+N. Dán mỗi liên kết HTTP/HTTPS trên một dòng hoặc chọn **Nhập TXT** để nối thêm nội dung tệp UTF-8. Mỗi lần nhận tối đa 256 KiB văn bản và 128 liên kết mới. SuDM bỏ qua địa chỉ sai, trùng trong danh sách hoặc đã có trong hàng đợi với cùng chế độ và đầu ra. Phần sau dấu # được bỏ khi so khớp, phần truy vấn vẫn được giữ.
 
-Chọn thư mục riêng hoặc giữ cách lưu theo danh mục. **Đánh số từ 001** dùng tiền tố tùy chọn và đuôi tệp được phát hiện khi tải. **Bắt đầu tải** đưa tệp vào hàng đợi tự chạy. **Xếp hàng** giữ tệp ở trạng thái tạm dừng đến khi bấm **Tiếp tục**. Khi có chỗ, SuDM chọn các lượt sẵn sàng theo ưu tiên cao, bình thường, thấp. Cùng mức ưu tiên thì tệp thêm trước được tải trước. Đổi ưu tiên giữ nguyên các lượt đang chạy.
+Chọn thư mục riêng hoặc giữ cách lưu theo danh mục. Mở **Cài đặt nâng cao** để chỉnh số luồng, ưu tiên và tốc độ cho cả nhóm. **Đánh số từ 001** dùng tiền tố tùy chọn và đuôi tệp được phát hiện khi tải. **Bắt đầu tải** đưa tệp vào hàng đợi tự chạy. **Xếp hàng** giữ tệp ở trạng thái tạm dừng đến khi bấm **Tiếp tục**. Khi có chỗ, SuDM chọn các lượt sẵn sàng theo ưu tiên cao, bình thường, thấp. Cùng mức ưu tiên thì tệp thêm trước được tải trước. Đổi ưu tiên giữ nguyên các lượt đang chạy.
 
-Nút **Giới hạn** cạnh biểu đồ đặt trần chung. Đặt trần riêng khi thêm hoặc mở **Ưu tiên và tốc độ** trong chi tiết lượt tải. Bấm số để nhập KiB/s, 1 MiB/s bằng 1.024 KiB/s. Giá trị 0 bỏ giới hạn ở cấp tương ứng. Mọi luồng HTTP của một tệp dùng chung trần riêng và chia sẻ trần chung với các tệp khác. Thay đổi có hiệu lực ngay khi lưu. Tốc độ hiển thị có thể dao động do bộ đệm và cách lấy trung bình.
+Nút **Giới hạn** cạnh biểu đồ đặt trần chung. Đặt trần riêng trong **Cài đặt nâng cao** khi thêm hoặc mở **Ưu tiên và tốc độ** trong chi tiết lượt tải. Bấm số để nhập KiB/s, 1 MiB/s bằng 1.024 KiB/s. Giá trị 0 bỏ giới hạn ở cấp tương ứng. Mọi luồng HTTP của một tệp dùng chung trần riêng và chia sẻ trần chung với các tệp khác. Thay đổi có hiệu lực ngay khi lưu. Tốc độ hiển thị có thể dao động do bộ đệm và cách lấy trung bình.
 
 Với yt-dlp, SuDM dành một phần băng thông theo số lượt song song và trần riêng khi bắt đầu, dùng một luồng tải đoạn nếu có giới hạn. Ví dụ, với trần chung 6 MiB/s và 3 lượt song song, video đầu tiên nhận tối đa 2 MiB/s kể cả khi chưa có tệp khác. Mức thực tế phụ thuộc giao thức và công cụ tải. Tạm dừng các lượt qua yt-dlp trước khi đổi trần chung hoặc chia lại băng thông, sau đó bấm **Tiếp tục**.
 
@@ -44,7 +70,7 @@ SuDM dò thông tin trong nền khi bạn nhập liên kết hoặc gửi từ t
 Khi tải xong, nếu tên cuối cùng trùng với tệp trong thư mục đích, SuDM hỏi trước khi lưu. **Lưu thành tệp mới** giữ tệp cũ và thêm số đầu tiên còn trống trước đuôi tệp, chẳng hạn `video (1).mp4` hoặc `video (2).mp4`. Nhấn **Esc** cũng giữ cả hai. **Ghi đè** thay thế tệp cũ. Nếu tệp đã thay đổi trong lúc bạn chọn, SuDM kiểm tra lại và hỏi lại khi cần. SuDM không cho ghi đè thư mục hoặc liên kết.
 
 - **Tự động (đề xuất)** dùng thông tin từ trình duyệt và phản hồi máy chủ để chọn cách tải. Bấm dòng có biểu tượng thông tin dưới chế độ để xem giải thích.
-- **Tệp trực tiếp** lưu nguyên bản ảnh, tài liệu, tệp nén hoặc video có địa chỉ tệp riêng. Máy chủ cho phép thì SuDM chia tệp thành nhiều phần để tải song song.
+- **Tệp trực tiếp** tải trực tiếp ảnh, tài liệu, tệp nén hoặc video có địa chỉ tệp riêng. Máy chủ cho phép thì SuDM chia tệp thành nhiều phần để tải song song.
 - **Video trên web** tìm video trong trang phát hoặc danh sách HLS/DASH và ghép hình với tiếng nếu cần. Mặc định lấy chất lượng tốt nhất. Đặt giới hạn tại **Cài đặt → Tải xuống**.
 
 Trong **Cài đặt → Tải xuống → Kết nối và chất lượng**, **Ưu tiên video không watermark trên TikTok và Douyin** mặc định bật cho lượt tải mới từ trang. SuDM ưu tiên bản phát trong giới hạn độ phân giải và vẫn tải bản có dấu nếu chỉ có bản đó. Tùy chọn dựa vào thông tin định dạng của nguồn. Tệp trực tiếp và dấu đã chèn vào hình ảnh được giữ nguyên.
@@ -163,7 +189,7 @@ Các đường dẫn xuất báo cáo và tài liệu được tạo theo yêu c
 - Các luồng HLS/DASH và trang web do yt-dlp xử lý. Tùy nguồn, số luồng thực và khả năng tiếp tục sẽ khác nhau. Tiến độ media có thể bắt đầu lại khi chuyển từ video sang âm thanh. Tùy chọn độ phân giải là mức tối đa cho các định dạng có sẵn, không chuyển mã.
 - HTTP chỉ chia phần nếu máy chủ hỗ trợ Range. Với tệp nhỏ hoặc máy chủ bỏ qua Range, SuDM tải một luồng. Tiếp tục tải theo phần cần ETag mạnh hoặc Last-Modified còn khớp. Nếu không đủ thông tin, SuDM tải lại từ đầu. Thư mục `.sudm-<id>` nằm trong thư mục tạm đã chọn hoặc nơi lưu dự kiến nếu để trống. Dung lượng hiển thị của tệp tạm có thể bằng kích thước tệp đích ngay từ đầu. Xem tiến độ trong app để biết số byte thực đã tải. Lần đầu tiếp tục một lượt từ bản cũ có thể cần thêm chỗ trống để chuyển các phần đã lưu.
 - Extension dùng quyền đọc URL và siêu dữ liệu phản hồi HTTP/HTTPS để phát hiện media trong tab, cùng quyền downloads để nhận các lượt tải của trình duyệt. Danh sách tạm nằm trong bộ nhớ phiên trình duyệt. Khi thao tác tải hoặc khi trình duyệt bắt đầu tải và tính năng nhận lượt tải đang bật, tiện ích chuyển URL, tên tệp, dung lượng nếu biết, loại nội dung và chế độ tải cho app qua 127.0.0.1:47821. Nếu không kết nối được, kiểm tra app đang mở, cổng khả dụng và mã ghép nối còn đúng.
-- Cấu hình, lịch sử (kể cả URL có thể chứa token) và mã ghép nối nằm trong %LOCALAPPDATA%\SuDM\queue.json. Tránh chia sẻ tệp này. Bản portable chưa được ký số.
+- Cấu hình, lịch sử (gồm thư mục gần đây, đường dẫn tệp kéo vào đang chờ xử lý và URL có thể chứa token) và mã ghép nối nằm trong %LOCALAPPDATA%\SuDM\queue.json. Tránh chia sẻ tệp này. Bản portable chưa được ký số.
 
 ## Phát triển từ mã nguồn
 
@@ -175,6 +201,7 @@ Cần Rust stable cho Windows x64 và công cụ linker phù hợp. Khi dùng GN
 .\tools\media.ps1
 cargo fmt --check
 cargo test --release --locked
+cargo test --release --locked tests::conversion -- --include-ignored --test-threads=1
 cargo test --release --locked -- --ignored --skip packaged_update --skip direct::bench --skip https_lanes
 .\bin\deno.exe run --allow-read tools/check-ui.js
 .\tools\package.ps1
@@ -189,6 +216,8 @@ Các bài thử đánh dấu ignored cần mạng HTTPS, quyền kết nối loc
 Để đo thời gian ghi và hoàn thiện tệp 6,9 GB, chạy `cargo test --release --locked large_ranges -- --ignored --nocapture` với ít nhất 14 GB trống trên ổ chứa `target`. Bài này mô phỏng nguồn 96 MiB/s và ghi thật lên đĩa. Bài `https_lanes` tải hai lần cùng một ZIP công khai từ GitHub để đối chiếu tốc độ 8 và 16 luồng cùng SHA-256, dùng khoảng 494 MiB lưu lượng.
 
 ## Nguồn và giấy phép
+
+- Phạm vi định dạng tham khảo [Kameleo Lite](https://github.com/00zinn/Kameleo/). SuDM dùng các thư viện Rust [image](https://crates.io/crates/image) và [pdf-writer](https://crates.io/crates/pdf-writer) cùng các công cụ nêu trên. [LibreOffice](https://www.libreoffice.org/) cài riêng.
 
 - Tham khảo tính năng từ [AB Download Manager](https://github.com/amir1376/ab-download-manager) và [XDM](https://github.com/subhra74/xdm). Mã SuDM được viết riêng.
 - Icon giao diện từ [Lucide](https://lucide.dev/), giấy phép trong extension/LUCIDE-LICENSE.txt. Logo mũi tên vàng và chữ Su được vẽ bằng tools/icons.ps1 trong mã nguồn.

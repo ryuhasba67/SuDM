@@ -24,7 +24,7 @@ function classify(url, type = "") {
   if (/\.(mp4|m4v|webm|mov|mkv|flv|avi|ogv)$/.test(path) || mime.startsWith("video/")) return "Video";
   if (/\.(mp3|aac|oga|ogg|opus|wav|flac|m4a)$/.test(path) || mime.startsWith("audio/")) return "Âm thanh";
   if (
-    /\.(png|jpg|jpeg|webp|avif|gif|heic|bmp)$/.test(path) || /^image\/(jpeg|png|gif|webp|avif|bmp)/.test(mime)
+    /\.(png|jpg|jpeg|webp|avif|gif|heic|bmp|ico)$/.test(path) || /^image\/(jpeg|png|gif|webp|avif|bmp|heic|x-icon|vnd\.microsoft\.icon)/.test(mime)
   ) return "Ảnh";
 }
 function douyinStream(u) {

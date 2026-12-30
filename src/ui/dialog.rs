@@ -425,12 +425,47 @@ impl Desktop {
                     });
                     ui.add_space(7.);
                 }
+                if matches!(dlg, Dialog::Add) {
+                    let (inputs, enter) = ScrollArea::vertical()
+                        .id_salt("download-content")
+                        .max_height(content_height - 62.)
+                        .show(ui, |ui| {
+                            let form = self.download_form(ui, s, c);
+                            if !self.message.is_empty() {
+                                ui.colored_label(c.red, &self.message);
+                            }
+                            form
+                        }).inner;
+                    let scheduled = s.wait_until().map(|h| format!("Tải lúc {}", crate::manager::Daily::time(h)));
+                    let (cancel, yes) = bottom(ui, scheduled.as_deref().unwrap_or("Bắt đầu tải"),
+                        if scheduled.is_some() { "clock-3" } else { "download" }, c);
+                    close |= cancel;
+                    if yes || enter {
+                        let result = {
+                            let mut m = self.manager.lock().unwrap();
+                            let count = inputs.len();
+                            m.add_batch(inputs, self.choice).map(|errors| {
+                                if !errors.is_empty() {
+                                    next = Some(Dialog::BatchResult(count, errors));
+                                } else if standalone && count == 1 {
+                                    next = m.pending.take().map(Dialog::Detail);
+                                }
+                            })
+                        };
+                        if self.result(result) {
+                            self.filter = 0;
+                            self.query.clear();
+                            close = true;
+                        }
+                    }
+                    return;
+                }
                 ScrollArea::vertical()
                     .id_salt(("details", ic))
                     .min_scrolled_height(content_height)
                     .max_height(content_height)
                     .show(ui, |ui| {
-                        ui.set_width(if matches!(dlg, Dialog::Add) { 524. } else { 510. });
+                        ui.set_width(510.);
                         match dlg {
                             Dialog::Bulk => {
                                 let inputs = self.bulk.form(ui, &self.manager, &mut self.options, c);
@@ -474,30 +509,7 @@ impl Desktop {
                                     close |= self.result(result);
                                 }
                             }
-                            Dialog::Add => {
-                                let (inputs, enter) = self.download_form(ui, s, c);
-                                let scheduled = s.wait_until().map(|h| format!("Tải lúc {}",crate::manager::Daily::time(h)));
-                                let (cancel, yes) = bottom(ui, scheduled.as_deref().unwrap_or("Bắt đầu tải"), if scheduled.is_some() {"clock-3"} else {"download"}, c);
-                                close |= cancel;
-                                if yes || enter {
-                                    let result = {
-                                        let mut m = self.manager.lock().unwrap();
-                                        let count = inputs.len();
-                                        m.add_batch(inputs, self.choice).map(|errors| {
-                                            if !errors.is_empty() {
-                                                next = Some(Dialog::BatchResult(count, errors));
-                                            } else if standalone && count == 1 {
-                                                next = m.pending.take().map(Dialog::Detail);
-                                            }
-                                        })
-                                    };
-                                    if self.result(result) {
-                                        self.filter = 0;
-                                        self.query.clear();
-                                        close = true;
-                                    }
-                                }
-                            }
+                            Dialog::Add=>unreachable!(),
                             Dialog::BatchResult(count, ref errors) => {
                                 ui.heading(format!("Đã thêm {}/{count} tệp vào hàng đợi", count - errors.len()));
                                 ui.label("Các tệp bị bỏ qua");
@@ -630,7 +642,7 @@ impl Desktop {
             );
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
-        if !j.media {
+        if !j.media && j.local_file.is_none() {
             hint(
                 ui,
                 match j.resumable {
@@ -653,10 +665,14 @@ impl Desktop {
             } else {
                 "Mở trang chủ"
             };
-            if ui.button(source).clicked() {
+            if j.local_file.is_none() && ui.button(source).clicked() {
                 self.result(notice::source(j));
             }
-            if !j.media && ui.button("Thay liên kết").clicked() {
+            if !j.media
+                && j.local_file.is_none()
+                && j.convert != crate::convert::Target::Merge
+                && ui.button("Thay liên kết").clicked()
+            {
                 self.replacement = Some((j.id.clone(), String::new()));
                 focus_link = true;
             }
@@ -723,7 +739,7 @@ impl Desktop {
         if !j.error.is_empty() {
             ui.colored_label(c.red, &j.error);
         }
-        if !done {
+        if !done && j.converting.is_none() {
             let waiting = self.manager.lock().unwrap().settings.wait_until();
             if j.status == Queued
                 && let Some(hour) = waiting
@@ -741,6 +757,7 @@ impl Desktop {
             self.tuning(ui, j, c);
         }
         ui.add_space(6.);
+        let accent = if done { c.success } else { c.gold };
         card(ui, c, |ui| {
             let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
             text(
@@ -751,25 +768,26 @@ impl Desktop {
                     Running if j.relocate.is_some() => "Đang đổi nơi lưu",
                     Running if j.replacement.is_some() => "Đang xác minh liên kết mới",
                     Queued if j.retry_at.is_some() => "Chờ kết nối lại",
+                    Running if j.converting.is_some() => "Đang đổi định dạng",
                     Running if j.total == j.bytes && j.total > 0 => "Đang hoàn thiện",
                     _ => MENU[status(j)].1,
                 },
                 bold(14.),
-                c.gold,
+                accent,
             );
             ui.painter().text(
                 a.right_center(),
                 Align2::RIGHT_CENTER,
-                if j.total > 0 || done {
+                if measurable(j) {
                     format!("{:.1}%", pct(j) * 100.)
                 } else {
                     "—".to_string()
                 },
                 bold(20.),
-                c.gold,
+                accent,
             );
             let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.), Sense::hover());
-            bar(ui, a, pct(j), c);
+            job_bar(ui, a, j, Palette { gold: accent, ..c });
             let mut stats = vec![
                 ("Đã tải", bytes(j.bytes)),
                 (
@@ -781,7 +799,16 @@ impl Desktop {
                     },
                 ),
             ];
-            if done {
+            if j.converting.is_some() || done && j.convert != crate::convert::Target::Keep {
+                stats = vec![
+                    ("Định dạng", conversion_label(j)),
+                    (if done { "Dung lượng" } else { "Đã tải" }, bytes(j.bytes)),
+                    ("Thời gian", elapsed_label(j)),
+                ];
+                if done && let Some(at) = &j.completed_at {
+                    stats.push(("Hoàn tất lúc", at.time.clone()));
+                }
+            } else if done {
                 stats.extend([
                     ("Thời gian tải", elapsed_label(j)),
                     (

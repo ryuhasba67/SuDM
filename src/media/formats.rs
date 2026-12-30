@@ -298,7 +298,7 @@ pub(super) fn extract_audio(j: &Job, input: &Path) -> Result<PathBuf> {
         probe.status.success() && !codec.trim().is_empty(),
         "Nguồn không có âm thanh đọc được. Hãy chọn video từ trang."
     );
-    let mp3 = j.output == Output::Mp3;
+    let mp3 = j.output == Output::Mp3 && j.convert == crate::convert::Target::Keep;
     let ext = if mp3 {
         "mp3"
     } else {

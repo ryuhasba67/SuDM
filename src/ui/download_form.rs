@@ -1,7 +1,7 @@
 use super::*;
 use crate::manager::parse_url;
 
-fn caption(ui: &mut Ui, icon: &str, label: &str, c: Palette) {
+pub(super) fn caption(ui: &mut Ui, icon: &str, label: &str, c: Palette) {
     ui.horizontal(|ui| {
         ui.spacing_mut().interact_size.y = 18.;
         ui.label(RichText::new(glyph(icon)).font(sym(15.)).color(c.gold));
@@ -120,6 +120,7 @@ impl Desktop {
                 resp.request_focus();
             }
             if resp.changed() {
+                self.bulk.targets = Default::default();
                 input = Input {
                     url: self.url.trim().into(),
                     mode: input.mode,
@@ -130,33 +131,72 @@ impl Desktop {
             enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.add_space(3.);
         }
-        ui.horizontal(|ui| {
-            caption(ui, "pencil", "Tên tệp", c);
-            if !browser {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let size = match self.preview.info.size {
-                        Some(n) if self.preview.info.estimate => format!("≈ {}", bytes(n)),
-                        Some(n) => bytes(n),
-                        None if self.preview.pending() => "Đang kiểm tra…".into(),
-                        None => "Chưa rõ dung lượng".into(),
-                    };
-                    ui.label(RichText::new(size).font(bold(13.)).color(c.gold));
+        let group = input.group();
+        let width = ui.available_width();
+        let left = if group.is_some() { width - 180. } else { width };
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(vec2(left, 0.), Layout::top_down(Align::Min), |ui| {
+                ui.horizontal(|ui| {
+                    caption(ui, "pencil", "Tên tệp", c);
+                    if !browser {
+                        let size = match self.preview.info.size {
+                            Some(n) if self.preview.info.estimate => format!("≈ {}", bytes(n)),
+                            Some(n) => bytes(n),
+                            None if self.preview.pending() => "Đang kiểm tra…".into(),
+                            None => "Chưa rõ dung lượng".into(),
+                        };
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(size).font(bold(13.)).color(c.gold))
+                        });
+                    }
+                });
+                let resp = ui.add(
+                    TextEdit::singleline(&mut self.preview.name)
+                        .id_salt("save-name")
+                        .font(bold(15.))
+                        .margin(Margin::symmetric(11, 8))
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Dùng tên từ nguồn tải"),
+                );
+                if resp.changed() {
+                    self.preview.edited = self.preview.name != self.preview.info.name;
+                }
+                enter |= resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                self.preview.apply_name(&mut input);
+            });
+            if let Some(g) = group {
+                ui.vertical(|ui| {
+                    caption(ui, "refresh-cw", "Đổi định dạng", c);
+                    ui.spacing_mut().interact_size.y = 37.;
+                    let target = &mut self.bulk.targets[g as usize];
+                    conversion::picker(ui, g, target, Some(&input), c);
+                    input.convert = *target;
                 });
             }
         });
-        let resp = ui.add(
-            TextEdit::singleline(&mut self.preview.name)
-                .id_salt("save-name")
-                .font(bold(15.))
-                .margin(Margin::symmetric(11, 8))
-                .desired_width(f32::INFINITY)
-                .hint_text("Dùng tên từ nguồn tải"),
-        );
-        if resp.changed() {
-            self.preview.edited = self.preview.name != self.preview.info.name;
+        if group.is_some() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().interact_size.y = 22.;
+                ui.label(
+                    RichText::new(glyph("arrow-down-to-line"))
+                        .font(sym(14.))
+                        .color(c.gold),
+                );
+                ui.label(RichText::new("Sẽ lưu").color(c.sub).font(font(13.)));
+                ui.add(
+                    Label::new(
+                        RichText::new(input.destination_name())
+                            .font(bold(13.))
+                            .color(if input.convert == crate::convert::Target::Keep {
+                                c.fg
+                            } else {
+                                c.gold
+                            }),
+                    )
+                    .truncate(),
+                );
+            });
         }
-        enter |= resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        self.preview.apply_name(&mut input);
         (input, enter)
     }
     pub(super) fn download_form(
@@ -166,70 +206,204 @@ impl Desktop {
         c: Palette,
     ) -> (Vec<Input>, bool) {
         ui.spacing_mut().item_spacing.y = 5.;
-        let batch = self.browser.len() > 1;
+        let batch = self.browser.len() > 1 || self.browser.iter().any(|i| i.local_file.is_some());
         let (mut inputs, enter) = if batch {
-            caption(
-                ui,
+            for path in ui.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect::<Vec<_>>()
+            }) {
+                if self.browser.len() >= 128 {
+                    self.message = "Tối đa 128 tệp.".into();
+                    break;
+                }
+                let filename = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                if crate::convert::Group::of(&filename).is_none() {
+                    self.message = "Định dạng tệp kéo vào chưa được hỗ trợ.".into();
+                    continue;
+                }
+                if !self
+                    .browser
+                    .iter()
+                    .any(|f| f.local_file.as_ref() == Some(&path))
+                {
+                    self.browser.push(Input {
+                        filename,
+                        local_file: Some(path),
+                        ..Default::default()
+                    });
+                }
+            }
+            let mut items = self.browser.clone();
+            if self.mode != 0 {
+                for item in &mut items {
+                    if item.local_file.is_none() {
+                        item.mode = ["auto", "direct", "media"][self.mode].into();
+                        if self.mode == 1 {
+                            item.output = Default::default();
+                        }
+                    }
+                }
+            }
+            let (header, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
+            mark(
+                ui.painter(),
+                header.left_center() + vec2(9., 0.),
                 "layers",
-                &format!("{} tệp đã chọn", self.browser.len()),
-                c,
+                18.,
+                c.gold,
             );
+            text(
+                ui.painter(),
+                header.left_center() + vec2(27., 0.),
+                format!("{} tệp đã chọn", items.len()),
+                bold(16.),
+                c.fg,
+            );
+            conversion::groups(ui, &mut items, &mut self.bulk.targets, c);
+            let valid = items.iter().filter(|f| f.issue.is_empty()).count();
+            let changed = items
+                .iter()
+                .filter(|f| f.convert.needed(&f.source_name()))
+                .count();
+            ui.painter().text(
+                header.right_center(),
+                Align2::RIGHT_CENTER,
+                format!("Đổi {changed} tệp  ·  Giữ nguyên {} tệp", valid - changed),
+                font(13.),
+                c.sub,
+            );
+            if items.len() <= 4 {
+                self.bulk.expanded = false;
+            }
+            let expanded = self.bulk.expanded;
+            let mut remove = None;
             ScrollArea::vertical()
-                .id_salt("batch-files")
-                .max_height(148.)
+                .id_salt(("batch-files", expanded))
+                .max_height(if expanded { 216. } else { 123. })
                 .show(ui, |ui| {
-                    for (i, file) in self.browser.iter().enumerate() {
-                        if !file.issue.is_empty() {
-                            ui.colored_label(
-                                c.red,
-                                format!("{}. {} — {}", i + 1, file.batch_name(), file.issue),
-                            );
-                            continue;
-                        }
-                        let Ok(url) = parse_url(&file.url) else {
-                            continue;
-                        };
-                        let name = file.preview(&url);
-                        let kind = file_kind(&name, file.media(&url));
-                        let (a, r) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
+                    ui.spacing_mut().item_spacing.y = 1.;
+                    for (i, file) in items
+                        .iter()
+                        .take(if expanded { items.len() } else { 4 })
+                        .enumerate()
+                    {
+                        let name = file.batch_name();
+                        let (a, r) = ui.allocate_exact_size(
+                            vec2(ui.available_width() - 8., 30.),
+                            Sense::hover(),
+                        );
                         let p = ui.painter();
-                        mark(
-                            p,
-                            a.left_center() + vec2(10., 0.),
-                            MENU[kind].0,
-                            15.,
-                            c.gold,
-                        );
-                        clipped(
-                            p,
-                            rect(a.left() + 26., a.top(), a.width() - 118., 28.),
-                            &format!("{}. {name}", i + 1),
-                            font(13.),
-                            c.fg,
-                        );
-                        if file.size > 0 {
-                            p.text(
-                                a.right_center(),
-                                Align2::RIGHT_CENTER,
-                                bytes(file.size),
-                                font(12.),
-                                c.sub,
+                        let kind = file_kind(&name, false);
+                        mark(p, a.left_center() + vec2(17., 0.), MENU[kind].0, 14., c.sub);
+                        if !file.issue.is_empty() {
+                            clipped(
+                                p,
+                                a.shrink2(vec2(36., 0.)),
+                                &format!("{}. {name} — {}", i + 1, file.issue),
+                                font(13.),
+                                c.red,
+                            );
+                        } else {
+                            clipped(
+                                p,
+                                rect(a.left() + 36., a.top(), a.width() - 299., 30.),
+                                &name,
+                                font(13.5),
+                                c.fg,
+                            );
+                            if file.size > 0 {
+                                p.text(
+                                    a.right_center() - vec2(191., 0.),
+                                    Align2::RIGHT_CENTER,
+                                    bytes(file.size),
+                                    font(12.),
+                                    c.sub,
+                                );
+                            }
+                            let changed = file.convert.needed(&file.source_name());
+                            if !changed {
+                                mark(
+                                    p,
+                                    a.right_center() - vec2(149., 0.),
+                                    "check",
+                                    15.,
+                                    c.success,
+                                );
+                            }
+                            clipped(
+                                p,
+                                rect(a.right() - 134., a.top(), 104., 30.),
+                                &conversion::summary(file),
+                                font(12.5),
+                                if changed { c.gold } else { c.sub },
                             );
                         }
-                        r.on_hover_text(format!("{}\n{name}", url.host_str().unwrap_or_default()));
+                        r.on_hover_text(format!("{name}  {}", file.issue));
+                        if items.len() > 1
+                            && tool(
+                                ui,
+                                rect(a.right() - 30., a.top(), 30., 30.),
+                                "x",
+                                "Bỏ khỏi lượt tải",
+                                c,
+                            )
+                        {
+                            remove = Some(i);
+                        }
                     }
                 });
-            (self.browser.clone(), false)
+            if let Some(i) = remove {
+                items.remove(i);
+                self.browser.remove(i);
+                self.url = self.browser[0].url.clone();
+            }
+            let (mut a, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
+            if items.len() > 4 {
+                let toggle = a.with_min_x(a.right() - 144.);
+                let (icon, label) = if expanded {
+                    ("chevron-up", "Thu gọn")
+                } else {
+                    ("chevron-down", "Xem thêm")
+                };
+                if chip(ui, toggle, icon, label, false, c).clicked() {
+                    self.bulk.expanded = !expanded;
+                }
+                a.max.x = toggle.left() - 8.;
+            }
+            ui.painter()
+                .rect(a, 6., c.bg, Stroke::new(1_f32, c.line), StrokeKind::Inside);
+            mark(
+                ui.painter(),
+                a.center() - vec2(88., 0.),
+                "plus",
+                14.,
+                c.gold,
+            );
+            ui.painter().text(
+                a.center(),
+                Align2::CENTER_CENTER,
+                "Kéo thả để thêm tệp",
+                font(13.),
+                c.sub,
+            );
+            (items, false)
         } else {
             let (input, enter) = self.single_file(ui, s, c);
             (vec![input], enter)
         };
+        conversion::requirements(ui, &inputs, c);
         let category = |input: &Input| {
-            parse_url(&input.url).ok().and_then(|url| {
-                let name = input.preview(&url);
-                s.categories.iter().find(|v| v.matches(url.as_str(), &name))
-            })
+            let name = input.destination_name();
+            s.categories.iter().find(|v| v.matches(&input.url, &name))
         };
         let auto = s.automatic.then(|| category(&inputs[0])).flatten();
         let mixed = s.automatic && inputs.iter().skip(1).any(|i| category(i) != auto);
@@ -285,7 +459,10 @@ impl Desktop {
             format!("tối đa {}p", s.quality)
         };
         let tip = match self.mode {
-            _ if batch => "Áp dụng lựa chọn cho cả nhóm. Tự động sẽ xét riêng từng tệp.".into(),
+            _ if batch => "Tệp đã đúng định dạng sẽ được giữ nguyên.".into(),
+            _ if inputs[0].convert != crate::convert::Target::Keep => {
+                "SuDM sẽ đổi định dạng sau khi tải xong và chỉ lưu tệp kết quả.".into()
+            }
             _ if self.preview.info.resumable == Some(true) => {
                 "Tệp trực tiếp · Có thể tải tiếp nếu nguồn không thay đổi.".into()
             }
@@ -340,100 +517,20 @@ impl Desktop {
             _ => None,
         }
         .unwrap_or_else(|| s.folder.clone());
-        let dest = self.custom_folder.as_ref().unwrap_or(&default_folder);
-        let path = if mixed && self.choice.is_none() && self.custom_folder.is_none() {
-            "Theo danh mục của từng tệp".to_owned()
-        } else {
-            dest.display().to_string()
-        };
-        let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
-        let custom = self.custom_folder.is_some();
-        let mut area = a;
-        if custom {
-            area.max.x -= 36.;
-        }
-        let r = ui
-            .interact(area, ui.id().with("save-folder"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(format!("{path}\nBấm để đổi thư mục lưu"));
-        ui.painter()
-            .rect_filled(a, 7., if r.hovered() { c.tint } else { c.raised });
-        mark(
-            ui.painter(),
-            a.left_center() + vec2(19., 0.),
-            "folder",
-            16.,
-            c.gold,
+        conversion::folder(
+            ui,
+            &self.manager,
+            &mut self.custom_folder,
+            &default_folder,
+            mixed && self.choice.is_none(),
+            c,
         );
-        text(
-            ui.painter(),
-            a.left_center() + vec2(36., 0.),
-            "Lưu vào",
-            font(13.),
-            c.sub,
-        );
-        clipped(
-            ui.painter(),
-            rect(a.left() + 101., a.top(), a.width() - 140., 36.),
-            &path,
-            bold(13.5),
-            c.fg,
-        );
-        if r.clicked() {
-            let mut picker = rfd::FileDialog::new().set_title("Chọn thư mục lưu tệp");
-            if let Some(dir) = dest.ancestors().find(|p| p.is_dir()) {
-                picker = picker.set_directory(dir);
-            }
-            if let Some(folder) = picker.pick_folder() {
-                self.custom_folder = Some(folder);
-            }
-        }
-        if custom {
-            if tool(
-                ui,
-                rect(a.right() - 34., a.top() + 2., 32., 32.),
-                "rotate-ccw",
-                "Dùng lại thư mục theo danh mục",
-                c,
-            ) {
-                self.custom_folder = None;
-            }
-        } else {
-            mark(
-                ui.painter(),
-                a.right_center() - vec2(18., 0.),
-                "ellipsis",
-                17.,
-                c.sub,
-            );
-        }
         ui.add_space(4.);
-        ui.horizontal(|ui| {
-            caption(ui, "network", "Số luồng tối đa", c);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for n in [16, 8, 4] {
-                    ui.selectable_value(&mut self.lane_limit, n, n.to_string());
-                }
-                ui.spacing_mut().slider_width = 161.;
-                ui.add(Slider::new(&mut self.lane_limit, 1..=16))
-                    .on_hover_text(
-                        "Giới hạn cho mỗi tệp. Số luồng thực tế tùy kích thước tệp và máy chủ.",
-                    );
-            });
-        });
-        ui.add_space(4.);
-        self.options.fields(ui);
+        self.options.advanced(ui, s.lanes, c);
         ui.separator();
         for input in &mut inputs {
             self.options.apply(input);
-            if batch && self.mode != 0 {
-                input.mode = ["auto", "direct", "media"][self.mode].into();
-                if self.mode == 1 {
-                    input.output = Default::default();
-                }
-            }
             input.custom_folder = self.custom_folder.clone();
-            input.lane_limit = Some(self.lane_limit);
         }
         if !self.available
             && inputs
@@ -442,6 +539,7 @@ impl Desktop {
         {
             ui.colored_label(c.red, "Thiếu công cụ video trong thư mục bin.");
         }
+        inputs.retain(|file| file.local_file.is_none() || file.convert.needed(&file.filename));
         (inputs, enter)
     }
 }

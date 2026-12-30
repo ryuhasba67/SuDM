@@ -123,6 +123,7 @@ struct BrowserDialog {
     ctx: Context,
     app: Desktop,
     window: WindowState,
+    centered_at: Option<PhysicalPosition<i32>>,
 }
 impl BrowserDialog {
     fn new(events: &ActiveEventLoop, manager: Shared) -> Result<Self> {
@@ -130,19 +131,15 @@ impl BrowserDialog {
         let mut app = Desktop::new(&ctx, manager, true);
         app.standalone = true;
         let window = WindowState::new(events, &ctx, View::Browser)?;
-        let mut dialog = Self { ctx, app, window };
+        let mut dialog = Self {
+            ctx,
+            app,
+            window,
+            centered_at: None,
+        };
         dialog.paint()?;
         dialog.paint()?;
         let win = &dialog.window.win;
-        if let Some(monitor) = win.current_monitor() {
-            let origin = monitor.position();
-            let screen = monitor.size();
-            let size = win.outer_size();
-            win.set_outer_position(PhysicalPosition::new(
-                origin.x + screen.width.saturating_sub(size.width) as i32 / 2,
-                origin.y + screen.height.saturating_sub(size.height) as i32 / 3,
-            ));
-        }
         win.set_visible(true);
         win.request_redraw();
         Ok(dialog)
@@ -157,20 +154,26 @@ impl BrowserDialog {
         let win = &self.window.win;
         let scale = win.scale_factor();
         let height = self.app.dialog_height.clamp(240., self.app.dialog_max) as f64;
-        if (win.inner_size().height as f64 - height * scale).abs() > 1. {
+        let resized = (win.inner_size().height as f64 - height * scale).abs() > 1.;
+        let moved = self
+            .centered_at
+            .is_some_and(|p| win.outer_position().ok() != Some(p));
+        if resized {
             let _ = win.request_inner_size(LogicalSize::new(568., height));
-            if let (Some(monitor), Ok(pos)) = (win.current_monitor(), win.outer_position()) {
-                let bottom = monitor.position().y + monitor.size().height as i32
-                    - (height * scale) as i32
-                    - (90. * scale) as i32;
-                if pos.y > bottom {
-                    win.set_outer_position(PhysicalPosition::new(
-                        pos.x,
-                        bottom.max(monitor.position().y),
-                    ));
-                }
-            }
             win.request_redraw();
+        }
+        if (std::mem::take(&mut self.app.center_popup) || resized && !moved)
+            && let Some(monitor) = win.current_monitor()
+        {
+            let origin = monitor.position();
+            let screen = monitor.size();
+            let size = win.outer_size();
+            let center = PhysicalPosition::new(
+                origin.x + screen.width.saturating_sub(size.width) as i32 / 2,
+                origin.y + screen.height.saturating_sub(size.height) as i32 / 2,
+            );
+            win.set_outer_position(center);
+            self.centered_at = Some(center);
         }
         let title = self.app.popup_title();
         if win.title() != title {
