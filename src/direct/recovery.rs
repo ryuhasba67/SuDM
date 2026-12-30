@@ -181,13 +181,15 @@ pub(crate) fn relocate(m: &Shared, j: &mut Job, folder: PathBuf) -> Result<()> {
             .starts_with(original.canonicalize()?),
         "Không lưu bên trong thư mục tạm của lượt tải"
     );
-    let saved = if j.media {
+    // A merged PDF can have independent Range checkpoints under this directory.
+    // Keep them together until the result is published or the job is removed.
+    let saved = if j.media || j.convert == crate::convert::Target::Merge {
         None
     } else {
         Ranges::saved(&original)?
     };
     if saved.is_none() && fs::read_dir(&original)?.next().is_some() {
-        // Keep non-Range and media tool state at its original path.
+        // Keep the entire working directory at its original path.
         j.scratch = Some(
             original
                 .parent()

@@ -1,5 +1,5 @@
 use super::*;
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufRead, BufReader};
 
 fn input(tool: &str, path: &Path) -> Command {
     let mut cmd = Command::new(media::bin().join(tool));
@@ -9,7 +9,7 @@ fn input(tool: &str, path: &Path) -> Command {
         "-protocol_whitelist",
         "file",
         "-format_whitelist",
-        "mov,matroska,webm,avi,mp3,wav,flac,ogg,mpegts,aac",
+        "mov,matroska,webm,avi,mp3,wav,flac,ogg,mpegts,aac,gif",
         "-i",
     ])
     .arg(path);
@@ -17,34 +17,72 @@ fn input(tool: &str, path: &Path) -> Command {
 }
 pub(super) fn heic(j: &Job, path: &Path, out: &Path) -> Result<()> {
     let mut cmd = input("ffmpeg.exe", path);
-    cmd.args(["-nostdin", "-n", "-frames:v", "1"]).arg(out);
-    wait(&mut cmd, j).context("Không đọc được ảnh HEIC bằng bin/ffmpeg.exe")
+    cmd.args(["-frames:v", "1"]);
+    run_ffmpeg(&mut cmd, j, out, None).context("Không đọc được ảnh HEIC bằng bin/ffmpeg.exe")
 }
 
-pub(super) fn convert(m: &Shared, j: &Job, path: &Path, out: &Path) -> Result<()> {
+struct Timing {
+    selected: Option<f64>,
+    estimate: Option<f64>,
+}
+
+// A soundtrack can be much shorter than the video. Compare only the mapped
+// stream, falling back to the container duration for single-stream files.
+fn probe_duration(path: &Path, stream: &str) -> Result<Timing> {
     let probe = input("ffprobe.exe", path)
-        .args(["-show_entries", "format=duration", "-of", "csv=p=0"])
+        .args([
+            "-select_streams",
+            stream,
+            "-show_entries",
+            "stream=duration:format=duration,nb_streams",
+            "-of",
+            "json",
+        ])
         .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .output()
         .context("Không chạy được bin/ffprobe.exe")?;
-    let duration = String::from_utf8_lossy(&probe.stdout)
-        .trim()
-        .parse::<f32>()
-        .unwrap_or(0.)
-        * 1_000_000.;
+    ensure!(
+        probe.status.success(),
+        "Không đọc được thông tin tệp media."
+    );
+    let info: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
+    let track = info["streams"].get(0).context(if stream == "a:0" {
+        "Tệp không có luồng âm thanh."
+    } else {
+        "Tệp không có luồng hình ảnh."
+    })?;
+    let seconds = |v: &serde_json::Value| {
+        v.as_str()?
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && *n > 0.)
+    };
+    let track = seconds(&track["duration"]);
+    let estimate = track.or_else(|| seconds(&info["format"]["duration"]));
+    Ok(Timing {
+        selected: if info["format"]["nb_streams"] == 1 {
+            estimate
+        } else {
+            track
+        },
+        estimate,
+    })
+}
+
+pub(super) fn convert(m: &Shared, j: &Job, path: &Path, out: &Path) -> Result<()> {
+    let ext = out.extension().and_then(|e| e.to_str());
+    let stream = if matches!(ext, Some("mp4" | "gif")) {
+        "V:0"
+    } else {
+        "a:0"
+    };
+    j.check()?;
+    let duration = probe_duration(path, stream)?;
     let mut cmd = input("ffmpeg.exe", path);
-    cmd.args([
-        "-nostdin",
-        "-n",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-        "-threads",
-        "2",
-    ]);
+    cmd.args(["-threads", "2"]);
     let compress = j.convert == Compress;
-    match out.extension().and_then(|e| e.to_str()) {
+    match ext {
         Some("mp4") => {
             // The portable LGPL build does not include libx264.
             cmd.args([
@@ -96,30 +134,74 @@ pub(super) fn convert(m: &Shared, j: &Job, path: &Path, out: &Path) -> Result<()
         }
         _ => anyhow::bail!("Định dạng đầu ra không hợp lệ"),
     }
+    run_ffmpeg(&mut cmd, j, out, duration.estimate.map(|s| (m, s)))?;
+    let actual = probe_duration(out, stream)?;
+    if let (Some(expected), Some(actual)) = (duration.selected, actual.selected) {
+        // Allow for codec padding, frame rounding and imprecise timestamps.
+        ensure!(
+            actual + (expected * 0.02).max(0.5) >= expected,
+            "Kết quả ngắn hơn nguồn ({actual:.2}/{expected:.2} giây). Hãy kiểm tra lại tệp nguồn."
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn run_ffmpeg(
+    cmd: &mut Command,
+    j: &Job,
+    out: &Path,
+    progress: Option<(&Shared, f64)>,
+) -> Result<()> {
     j.check()?;
+    cmd.args([
+        "-nostdin",
+        "-n",
+        "-v",
+        "error",
+        "-abort_on",
+        "empty_output_stream",
+        "-nostats",
+    ]);
+    if progress.is_some() {
+        cmd.args(["-progress", "pipe:1"]).stdout(Stdio::piped());
+    } else {
+        cmd.stdout(Stdio::null());
+    }
     let mut child = cmd
         .arg(out)
         .creation_flags(0x08000000)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .context("Không chạy được bin/ffmpeg.exe")?;
-    let stdout = child.stdout.take().unwrap();
-    thread::scope(|scope| {
-        scope.spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if duration > 0.
-                    && let Some(us) = line
+    let mut stderr = child.stderr.take().unwrap();
+    thread::scope(|scope| -> Result<()> {
+        // FFmpeg can exit successfully on premature EOF. At -v error any
+        // diagnostic matters. Drain concurrently without retaining private paths.
+        let errors = scope.spawn(move || io::copy(&mut stderr, &mut io::sink()));
+        if let (Some((m, seconds)), Some(stdout)) = (progress, child.stdout.take()) {
+            scope.spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if let Some(us) = line
                         .strip_prefix("out_time_us=")
-                        .and_then(|v| v.parse::<f32>().ok())
-                {
-                    update(m, j, |job| {
-                        job.converting = Some((us / duration).clamp(0., 0.99))
-                    });
+                        .and_then(|v| v.parse::<f64>().ok())
+                    {
+                        update(m, j, |job| {
+                            job.converting =
+                                Some((us / 1_000_000. / seconds).clamp(0., 0.99) as f32)
+                        });
+                    }
                 }
-            }
-        });
-        wait_child(child, j)
+            });
+        }
+        wait_child(child, j)?;
+        let count = errors
+            .join()
+            .map_err(|_| anyhow::anyhow!("Không kiểm tra được lỗi FFmpeg."))??;
+        ensure!(
+            count == 0,
+            "FFmpeg báo lỗi khi chuyển đổi. Tệp nguồn có thể bị hỏng hoặc thiếu dữ liệu."
+        );
+        Ok(())
     })
 }

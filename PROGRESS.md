@@ -1,5 +1,14 @@
 # Tiến độ Su Download Manager
 
+## 30/12/2026 · Sửa lỗi chuyển đổi và gộp PDF trên Windows x64
+
+- Đọc luồng báo lỗi của FFmpeg song song với tiến trình, bỏ nội dung ngay sau khi đọc, kiểm tra luồng đầu ra và đối chiếu thời lượng khi có dữ liệu. Dung sai là giá trị lớn hơn giữa 0,5 giây và 2% thời lượng luồng đã chọn. Tách âm thanh ngắn hơn video vẫn hợp lệ. Khi lỗi, không công bố tệp chuyển đổi. Dùng chung kiểm tra lỗi FFmpeg cho tách âm thanh, đọc HEIC và nén ảnh.
+- Khi đổi nơi lưu PDF gộp, giữ chung thư mục tạm của nhóm đến lúc lưu thành công hoặc gỡ lượt tải. Duyệt đủ các trang khi so trùng trong danh sách nhập, thay URL, thêm lại tệp cục bộ và kiểm tra trùng tệp gốc. Sửa thêm lỗi thử lại sau HTTP 503 khi ảnh trước hỗ trợ Range nhưng ảnh đầu không hỗ trợ. Mỗi ảnh dùng mốc tải của chính nó.
+- Windows 10.0.26300 x64, Rust GNU. Đạt `cargo fmt --check`, `git diff --check`, `cargo test --release --locked --offline` (72 đạt, 21 bỏ qua mặc định), `cargo build --release --locked --offline`. Đạt thêm 9 bài `-- --ignored media_fixture https_download https_refresh_link packaged_update --test-threads=1` và 3 bài localhost ngoài sandbox gồm `paired_bridge`, `download_three_webp_one_jpg`, `retry_merged_pdf_uses_each_pages_checkpoint`. Bài cuối đã tái hiện lỗi trước khi sửa. Đạt Deno `check --cached-only` và `run --cached-only --allow-read tools/check-ui.js` với bộ nhớ đệm có sẵn.
+- Thử lại 3 ca từ lần rà soát trên bản sao trong target/verify-repair. Bao gồm 2 ảnh HTTPS và 1 ảnh cục bộ hỏng, thay ảnh, đổi nơi lưu và tiếp tục. PDF 11.588 byte được lưu đúng chỗ, không còn dữ liệu trang thứ hai ở nơi cũ. Kiểm tra trùng trên tệp cục bộ, danh sách nhập và thay URL đều đạt.
+- Đóng gói bằng `tools/package.ps1 -Draft -Offline`, đối chiếu SHA-256 từng tệp trong ZIP khớp 24/24. EXE và manifest cùng 0.3.0. Đạt cả 5 ca `tools/test-update.ps1 -Draft`. Gói SuDM-Windows-x64.zip dài 224.419.813 byte, SHA-256 `7fd06c6431e86c44af1693dec33b3a3a9626da5716c6275d04c553f0c9e1e8c4`.
+- Chạy EXE portable bằng hồ sơ thử riêng. MKV đủ cho MP4 6 giây, MKV bị cắt nửa dữ liệu báo lỗi và không xuất MP4. Tải 4 PNG qua HTTPS, kiểm tra JPG 128 × 128, PNG giữ nguyên SHA-256, PDF 2 trang đúng thứ tự. Chưa thử tiện ích trên Chrome/Edge thật, HEIC hoặc LibreOffice. Máy thiếu Clippy. Chưa push, tạo tag hoặc phát hành.
+
 ## 30/12/2026 · Bản thử đổi định dạng và hộp thoại tải
 
 - Hộp thoại tải từ trình duyệt căn giữa màn hình khi mở lượt mới. Sau khi người dùng kéo, thay đổi chiều cao không tự đưa cửa sổ về giữa. Danh sách hiện 4 dòng, **Xem thêm** mở tối đa 7 dòng, cuộn trong danh sách và **Thu gọn** trở về 4. Lựa chọn theo nhóm vẫn áp dụng cho các dòng ẩn. Có thể bỏ từng mục và kéo thêm tệp từ Explorer vào danh sách.

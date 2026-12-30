@@ -14,6 +14,7 @@ use std::{
 };
 mod images;
 mod video;
+pub(crate) use video::run_ffmpeg;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {

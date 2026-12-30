@@ -53,6 +53,53 @@ fn recovery_status_and_delays() {
 }
 
 #[test]
+fn relocate_merged_pdf_keeps_all_checkpoints_together() -> Result<()> {
+    use crate::{
+        convert::Target,
+        manager::{Input, Manager, Status},
+    };
+    let work = Work::new();
+    let queue = work.0.join("q.json");
+    let dest = work.0.join("elsewhere");
+    let m = Manager::load(queue.clone())?;
+    let mut j = {
+        let mut q = m.lock().unwrap();
+        q.settings.folder = work.0.clone();
+        let pages = ["a", "b"].map(|name| Input {
+            url: format!("https://example.org/{name}.png"),
+            convert: Target::Merge,
+            hold: true,
+            ..Default::default()
+        });
+        assert!(q.add_batch(pages.into(), None)?.is_empty());
+        let id = q.jobs[0].id.clone();
+        q.recover(&id, None, Some(dest.clone()))?;
+        q.jobs[0].status = Status::Running;
+        q.jobs[0].clone()
+    };
+    let original = j.work();
+    let second = original.join("0").join(original.file_name().unwrap());
+    for dir in [&original, &second] {
+        fs::create_dir_all(dir)?;
+        let ranges = Ranges::open(dir, 6, "\"test\"".into(), 1, || Ok(()))?;
+        ranges.writer(0)?.write_all(b"abc")?;
+        ranges.advance(0, 3);
+        ranges.checkpoint(&ranges.snapshot())?;
+    }
+    relocate(&m, &mut j, dest.clone())?;
+    let loaded = Manager::load(queue)?;
+    let mut q = loaded.lock().unwrap();
+    assert_eq!(q.jobs[0].folder, dest);
+    assert_eq!(q.jobs[0].work(), original);
+    for dir in [&original, &second] {
+        assert_eq!(Ranges::saved(dir)?.unwrap().snapshot(), [3]);
+    }
+    q.remove(&j.id, false)?;
+    assert!(!original.exists());
+    Ok(())
+}
+
+#[test]
 fn relocate_partial_ranges_and_resume() -> Result<()> {
     use crate::manager::{Input, Manager, Status};
     let work = Work::new();

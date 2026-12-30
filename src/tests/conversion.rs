@@ -69,6 +69,41 @@ fn local(path: PathBuf, convert: crate::convert::Target) -> Input {
 }
 
 #[test]
+fn merged_sources_remain_reserved_after_reload() -> Result<()> {
+    let tmp = Sandbox::new();
+    let second = tmp.0.join("second.png");
+    let url = "https://example.org/third.png";
+    let m = tmp.queue();
+    let items = vec![
+        local(tmp.0.join("first.png"), Merge),
+        local(second.clone(), Merge),
+        Input {
+            convert: Merge,
+            ..input(url)
+        },
+    ];
+    assert!(m.lock().unwrap().add_batch(items, None)?.is_empty());
+    let saved = tmp.queue();
+    let mut q = saved.lock().unwrap();
+    assert!(q.add(local(second.clone(), Jpg)).is_err());
+    assert!(q.add(local(tmp.0.join("SECOND.PNG"), Jpg)).is_err());
+    assert!(q.add(input(url)).is_err());
+    assert!(q.prompt(vec![input(url)]).is_err());
+    q.add(Input {
+        hold: true,
+        ..input("https://example.org/other.png")
+    })?;
+    let id = q.jobs[0].id.clone();
+    assert!(q.recover(&id, Some(url), None).is_err());
+    assert_eq!(q.jobs[0].status, Status::Paused);
+    let group = q.jobs[1].id.clone();
+    q.remove(&group, false)?;
+    q.add(local(second, Jpg))?;
+    q.add(input(url))?;
+    Ok(())
+}
+
+#[test]
 fn images_and_merged_pdf_leave_inputs_intact() -> Result<()> {
     let tmp = Sandbox::new();
     let m = tmp.queue();
@@ -128,6 +163,74 @@ fn images_and_merged_pdf_leave_inputs_intact() -> Result<()> {
     fs::write(&b, b"corrupt")?;
     assert!(manager::run(&saved, &j, 1).is_err());
     assert_eq!(fs::read(folder.join("ảnh.pdf"))?, pdf);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Local HTTP server, mixed Range support and transient errors"]
+fn retry_merged_pdf_uses_each_pages_checkpoint() -> Result<()> {
+    use std::time::Duration;
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let server = Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("{e}"))?;
+    let addr = server.server_addr();
+    let mut image = std::io::Cursor::new(vec![]);
+    image::RgbImage::new(10, 10).write_to(&mut image, image::ImageFormat::Png)?;
+    let body = image.into_inner();
+    let worker = thread::spawn(move || -> Result<()> {
+        let mut fail = true;
+        while let Some(req) = server.recv_timeout(Duration::from_secs(5))? {
+            match req.url() {
+                "/a.png" => req.respond(Response::from_data(body.clone()))?,
+                "/b.png" => {
+                    let probe = req
+                        .headers()
+                        .iter()
+                        .any(|h| h.field.equiv("Range") && h.value.as_str() == "bytes=0-1");
+                    let n = if probe { 2 } else { body.len() };
+                    let range = format!("bytes 0-{}/{}", n - 1, body.len());
+                    req.respond(
+                        Response::from_data(body[..n].to_vec())
+                            .with_status_code(206)
+                            .with_header(
+                                tiny_http::Header::from_bytes("Content-Range", range).unwrap(),
+                            )
+                            .with_header(
+                                tiny_http::Header::from_bytes("ETag", "\"image\"").unwrap(),
+                            ),
+                    )?;
+                }
+                "/c.png" if fail => {
+                    fail = false;
+                    req.respond(Response::empty(503))?;
+                }
+                "/c.png" => {
+                    req.respond(Response::from_data(body.clone()))?;
+                    return Ok(());
+                }
+                _ => anyhow::bail!("Unexpected test URL"),
+            }
+        }
+        anyhow::bail!("Missing retry")
+    });
+    let pages = ["a", "b", "c"].map(|n| Input {
+        convert: Merge,
+        ..input(&format!("http://{addr}/{n}.png"))
+    });
+    let mut q = m.lock().unwrap();
+    assert!(q.add_batch(pages.into(), None)?.is_empty());
+    let first = q.jobs[0].clone();
+    drop(q);
+    let err = manager::run(&m, &first, 1).unwrap_err();
+    assert!(format!("{err:#}").contains("503"), "{err:#}");
+    assert!(direct::retry_delay(&err, 0).is_some());
+    let mut retry = m.lock().unwrap().jobs[0].clone();
+    retry.retries = 1;
+    let (name, _, folder, _) = manager::run(&m, &retry, 1)?;
+    worker.join().unwrap()?;
+    let pdf = fs::read(folder.join(name))?;
+    assert!(String::from_utf8_lossy(&pdf).contains("/Count 3"));
+    assert!(!first.work().exists());
     Ok(())
 }
 
@@ -194,6 +297,84 @@ fn download_three_webp_one_jpg() -> Result<()> {
             break;
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Local FFmpeg and FFprobe binaries"]
+fn truncated_media_fixture_is_not_published() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let clip = tmp.0.join("damaged.mkv");
+    assert!(
+        Command::new(media::bin().join("ffmpeg.exe"))
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=128x80:r=24:d=6",
+                "-c:v",
+                "mpeg4"
+            ])
+            .arg(&clip)
+            .status()?
+            .success()
+    );
+    let original = fs::read(&clip)?;
+    let cut = &original[..original.len() / 2];
+    fs::write(&clip, cut)?;
+    let mut q = m.lock().unwrap();
+    q.add(local(clip.clone(), Mp4))?;
+    let j = q.jobs[0].clone();
+    drop(q);
+    let dest = j.folder.join(&j.name);
+    assert!(manager::run(&m, &j, 1).is_err());
+    assert!(!dest.exists());
+    assert_eq!(fs::read(&clip)?, cut);
+    assert!(fs::read_dir(j.work())?.next().is_none());
+    fs::write(&clip, original)?;
+    manager::run(&m, &j, 1)?;
+    assert!(dest.is_file());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Local FFmpeg and FFprobe binaries"]
+fn short_soundtrack_media_fixture() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let clip = tmp.0.join("short-audio.mp4");
+    assert!(
+        Command::new(media::bin().join("ffmpeg.exe"))
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=128x80:r=12:d=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=d=1",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac"
+            ])
+            .arg(&clip)
+            .status()?
+            .success()
+    );
+    let mut q = m.lock().unwrap();
+    q.add(local(clip, Wav))?;
+    let j = q.jobs[0].clone();
+    drop(q);
+    let (name, len, _, _) = manager::run(&m, &j, 1)?;
+    assert_eq!(name, "short-audio.wav");
+    assert!(len > 0);
     Ok(())
 }
 

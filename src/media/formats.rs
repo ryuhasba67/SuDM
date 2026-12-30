@@ -315,16 +315,7 @@ pub(super) fn extract_audio(j: &Job, input: &Path) -> Result<PathBuf> {
         .work()
         .join(format!("audio-{}.{ext}", uuid::Uuid::new_v4()));
     let mut cmd = Command::new(bin().join("ffmpeg.exe"));
-    cmd.creation_flags(0x08000000)
-        .args([
-            "-nostdin",
-            "-n",
-            "-loglevel",
-            "error",
-            "-protocol_whitelist",
-            "file,pipe",
-            "-i",
-        ])
+    cmd.args(["-protocol_whitelist", "file,pipe", "-i"])
         .arg(input)
         .args(["-map", "0:a:0", "-vn", "-c:a"]);
     if mp3 && codec.trim() != "mp3" {
@@ -332,20 +323,11 @@ pub(super) fn extract_audio(j: &Job, input: &Path) -> Result<PathBuf> {
     } else {
         cmd.arg("copy");
     }
-    let mut child = cmd.arg(&dest).stderr(Stdio::null()).spawn()?;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if let Err(error) = j.check() {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_file(&dest);
-            return Err(error);
-        }
-        thread::sleep(Duration::from_millis(100));
-    };
-    if !status.success() || !dest.metadata().is_ok_and(|m| m.len() > 0) {
+    if let Err(e) = crate::convert::run_ffmpeg(&mut cmd, j, &dest, None) {
+        let _ = std::fs::remove_file(&dest);
+        return Err(e).context("Không tách được âm thanh từ nguồn đã chọn");
+    }
+    if !dest.metadata().is_ok_and(|m| m.len() > 0) {
         let _ = std::fs::remove_file(&dest);
         bail!("Không tách được âm thanh từ nguồn đã chọn");
     }

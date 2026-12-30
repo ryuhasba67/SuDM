@@ -160,13 +160,23 @@ pub struct Job {
     meter: speed::Meter,
 }
 impl Job {
+    pub(crate) fn source_urls(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.url.as_str())
+            .chain(self.replacement.as_deref())
+            .chain(self.pages.iter().map(|page| page.url.as_str()))
+            .filter(|url| !url.is_empty())
+    }
+    fn local_sources(&self) -> impl Iterator<Item = &Path> {
+        self.local_file
+            .as_deref()
+            .into_iter()
+            .chain(self.pages.iter().filter_map(|page| page.local.as_deref()))
+    }
     pub fn conflicts(&self, url: &str, media: bool, output: crate::media::Output) -> bool {
         self.status != Done
-            && (self.url == url
-                || self.replacement.as_deref() == Some(url)
-                || self.pages.iter().any(|p| p.url == url))
             && self.media == media
             && self.output == output
+            && self.source_urls().any(|u| u == url)
     }
     fn failure(&mut self, error: anyhow::Error, now: Instant) {
         if !self.media
@@ -676,9 +686,10 @@ impl Manager {
             .transpose()?;
         if let Some(url) = &url {
             ensure!(
-                !self.jobs.iter().any(|j| j.id != id
-                    && j.status != Done
-                    && (j.url == *url || j.replacement.as_ref() == Some(url))),
+                !self
+                    .jobs
+                    .iter()
+                    .any(|j| j.id != id && j.status != Done && j.source_urls().any(|u| u == url)),
                 "Liên kết đã có trong hàng đợi"
             );
         }
@@ -982,10 +993,9 @@ impl Manager {
                 "Tệp cục bộ phải có định dạng đích khác."
             );
             ensure!(
-                !self
-                    .jobs
-                    .iter()
-                    .any(|j| j.status != Done && j.local_file.as_ref() == Some(path)),
+                !self.jobs.iter().any(|j| j.status != Done
+                    && j.local_sources()
+                        .any(|p| p.as_os_str().eq_ignore_ascii_case(path.as_os_str()))),
                 "Tệp đã có trong hàng đợi"
             );
             (String::new(), false, false)
@@ -1303,8 +1313,9 @@ pub(crate) fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, Pat
     }
     let j = &current;
     let choose = |path: &Path, alt: &str, replace| {
-        if let Some(source) = &j.local_file
-            && files::stamp(source).ok() == files::stamp(path).ok()
+        if let Ok(dest) = files::stamp(path)
+            && j.local_sources()
+                .any(|source| files::stamp(source).is_ok_and(|s| s == dest))
         {
             return Ok(Decision::KeepBoth);
         }
@@ -1327,7 +1338,6 @@ pub(crate) fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, Pat
             part.url = page.url.clone();
             part.suggested_name = Some(page.name.clone());
             part.scratch = Some(j.work().join(i.to_string()));
-            part.resumable = None;
             fs::create_dir_all(part.work())?;
             crate::direct::download(m, &part, lanes)
                 .with_context(|| format!("Không tải được ảnh thứ {}", i + 2))?

@@ -155,6 +155,19 @@ fn bulk_txt_limits_and_duplicates() -> Result<()> {
     assert_eq!(j.name, "Bài 001.jpg");
     assert_eq!(j.folder, base);
     assert_eq!((j.priority, j.limit_kib), (Priority::Low, 99));
+    let mut merge = Bulk {
+        text: "https://example.org/a.png\nhttps://example.org/b.png".into(),
+        ..Default::default()
+    };
+    merge.parse();
+    let mut pages = merge.inputs(merge.fresh(&q.jobs), &opts)?;
+    for page in &mut pages {
+        page.convert = crate::convert::Target::Merge;
+    }
+    assert!(q.add_batch(pages, None)?.is_empty());
+    assert!(merge.fresh(&q.jobs).is_empty());
+    q.jobs[0].status = Done;
+    assert_eq!(merge.fresh(&q.jobs).len(), 2);
     fs::write(&file, [0xff, 0xfe])?;
     assert!(form.import(&file).is_err());
     fs::write(&file, vec![0; MAX_TEXT + 1])?;
@@ -230,10 +243,7 @@ impl Bulk {
             .iter()
             .filter(|j| j.status != Done && j.output == Default::default())
         {
-            pending.insert((job.url.as_str(), job.media));
-            if let Some(url) = &job.replacement {
-                pending.insert((url.as_str(), job.media));
-            }
+            pending.extend(job.source_urls().map(|url| (url, job.media)));
         }
         self.parsed
             .iter()

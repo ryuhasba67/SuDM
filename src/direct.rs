@@ -406,8 +406,13 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         if job.replacement.is_some() {
             recovery::validate_change(&job, None, None)?;
         }
+        let checkpoint = if j.retries > 0 && j.convert == crate::convert::Target::Merge {
+            Ranges::saved(&j.work())?
+        } else {
+            None
+        };
         ensure!(
-            !(j.retries > 0 && j.resumable == Some(true) && j.bytes > 0),
+            !must_resume(j, checkpoint.as_ref()),
             "Máy chủ không còn hỗ trợ tải tiếp. Đã dừng thử lại và giữ phần tải dở."
         );
         if let Some(size) = size {
@@ -447,9 +452,10 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
             recovery::verify_change(&client, j, old)?;
         }
     }
+    let resume = must_resume(j, saved.as_ref());
     let saved = saved.filter(|s| s.plan.tag == tag && s.plan.size == size);
     ensure!(
-        j.retries == 0 || j.resumable != Some(true) || j.bytes == 0 || saved.is_some(),
+        !resume || saved.is_some(),
         "Dữ liệu nguồn thay đổi. Đã dừng thử lại và giữ phần tải dở."
     );
     let existing = saved.as_ref().map_or(0, |r| r.snapshot().iter().sum());
@@ -464,6 +470,19 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
     })?;
     Ok((file, n))
 }
+
+fn must_resume(j: &Job, checkpoint: Option<&Ranges>) -> bool {
+    if j.retries == 0 {
+        return false;
+    }
+    if j.convert == crate::convert::Target::Merge {
+        // The job counters describe the last page displayed, not necessarily
+        // the page being retried. Each page has its own validated checkpoint.
+        return checkpoint.is_some_and(|r| r.snapshot().iter().any(|&n| n > 0));
+    }
+    j.resumable == Some(true) && j.bytes > 0
+}
+
 #[cfg(test)]
 pub fn test_resume(j: &Job, size: u64, tag: &str) -> Result<PathBuf> {
     Ranges::open(&j.work(), size, tag.into(), 8, || j.check())?.finish()

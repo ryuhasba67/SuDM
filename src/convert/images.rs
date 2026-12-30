@@ -60,11 +60,16 @@ pub(super) fn convert(m: &Shared, j: &Job, files: &[(PathBuf, String)], dest: &P
                 let temp = dir.join("image.png");
                 img.save_with_format(&temp, ImageFormat::Png)?;
                 let mut cmd = Command::new(media::bin().join("ffmpeg.exe"));
-                cmd.args(["-nostdin", "-n", "-i"])
-                    .arg(temp)
-                    .args(["-frames:v", "1", "-c:v", "libwebp", "-quality", "75"])
-                    .arg(dest);
-                wait(&mut cmd, j).context("Không nén được ảnh bằng bin/ffmpeg.exe")?;
+                cmd.arg("-i").arg(temp).args([
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    "libwebp",
+                    "-quality",
+                    "75",
+                ]);
+                run_ffmpeg(&mut cmd, j, dest, None)
+                    .context("Không nén được ảnh bằng bin/ffmpeg.exe")?;
             }
             _ => anyhow::bail!("Không hỗ trợ định dạng ảnh này"),
         }
