@@ -440,7 +440,7 @@ impl Desktop {
                     let (cancel, yes) = bottom(ui, scheduled.as_deref().unwrap_or("Bắt đầu tải"),
                         if scheduled.is_some() { "clock-3" } else { "download" }, c);
                     close |= cancel;
-                    if yes || enter {
+                    if (yes || enter) && !self.bulk.list.invalid() {
                         let result = {
                             let mut m = self.manager.lock().unwrap();
                             let count = inputs.len();

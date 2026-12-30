@@ -100,7 +100,16 @@ impl Desktop {
         if self.mode == 1 {
             input.output = Default::default();
         }
+        // The last remaining batch item can already have a user-supplied name.
+        let renamed = input.custom_name.take();
         self.preview.refresh(&mut input, s);
+        if let Some(name) = renamed
+            && let Some(first) = self.browser.first_mut()
+        {
+            self.preview.name = name;
+            self.preview.edited = true;
+            first.custom_name = None;
+        }
         if self.preview.pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
         }
@@ -183,18 +192,17 @@ impl Desktop {
                         .color(c.gold),
                 );
                 ui.label(RichText::new("Sẽ lưu").color(c.sub).font(font(13.)));
-                ui.add(
-                    Label::new(
-                        RichText::new(input.destination_name())
-                            .font(bold(13.))
-                            .color(if input.convert == crate::convert::Target::Keep {
-                                c.fg
-                            } else {
-                                c.gold
-                            }),
-                    )
-                    .truncate(),
-                );
+                let name = input.destination_name();
+                let (area, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
+                let color = if input.convert == crate::convert::Target::Keep {
+                    c.fg
+                } else {
+                    c.gold
+                };
+                if filename_label(ui.painter(), area, &name, bold(13.), color) {
+                    resp.on_hover_text(name);
+                }
             });
         }
         (input, enter)
@@ -206,48 +214,14 @@ impl Desktop {
         c: Palette,
     ) -> (Vec<Input>, bool) {
         ui.spacing_mut().item_spacing.y = 5.;
-        let batch = self.browser.len() > 1 || self.browser.iter().any(|i| i.local_file.is_some());
+        let batch = self.browser.len() > 1;
         let (mut inputs, enter) = if batch {
-            for path in ui.input(|i| {
-                i.raw
-                    .dropped_files
-                    .iter()
-                    .filter_map(|f| f.path.clone())
-                    .collect::<Vec<_>>()
-            }) {
-                if self.browser.len() >= 128 {
-                    self.message = "Tối đa 128 tệp.".into();
-                    break;
-                }
-                let filename = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                if crate::convert::Group::of(&filename).is_none() {
-                    self.message = "Định dạng tệp kéo vào chưa được hỗ trợ.".into();
-                    continue;
-                }
-                if !self
-                    .browser
-                    .iter()
-                    .any(|f| f.local_file.as_ref() == Some(&path))
-                {
-                    self.browser.push(Input {
-                        filename,
-                        local_file: Some(path),
-                        ..Default::default()
-                    });
-                }
-            }
             let mut items = self.browser.clone();
             if self.mode != 0 {
                 for item in &mut items {
-                    if item.local_file.is_none() {
-                        item.mode = ["auto", "direct", "media"][self.mode].into();
-                        if self.mode == 1 {
-                            item.output = Default::default();
-                        }
+                    item.mode = ["auto", "direct", "media"][self.mode].into();
+                    if self.mode == 1 {
+                        item.output = Default::default();
                     }
                 }
             }
@@ -280,121 +254,15 @@ impl Desktop {
                 font(13.),
                 c.sub,
             );
-            if items.len() <= 4 {
-                self.bulk.expanded = false;
+            let remove = self.bulk.list.show(ui, &mut items, true, c);
+            for (saved, current) in self.browser.iter_mut().zip(&items) {
+                saved.custom_name.clone_from(&current.custom_name);
             }
-            let expanded = self.bulk.expanded;
-            let mut remove = None;
-            ScrollArea::vertical()
-                .id_salt(("batch-files", expanded))
-                .max_height(if expanded { 216. } else { 123. })
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.;
-                    for (i, file) in items
-                        .iter()
-                        .take(if expanded { items.len() } else { 4 })
-                        .enumerate()
-                    {
-                        let name = file.batch_name();
-                        let (a, r) = ui.allocate_exact_size(
-                            vec2(ui.available_width() - 8., 30.),
-                            Sense::hover(),
-                        );
-                        let p = ui.painter();
-                        let kind = file_kind(&name, false);
-                        mark(p, a.left_center() + vec2(17., 0.), MENU[kind].0, 14., c.sub);
-                        if !file.issue.is_empty() {
-                            clipped(
-                                p,
-                                a.shrink2(vec2(36., 0.)),
-                                &format!("{}. {name} — {}", i + 1, file.issue),
-                                font(13.),
-                                c.red,
-                            );
-                        } else {
-                            clipped(
-                                p,
-                                rect(a.left() + 36., a.top(), a.width() - 299., 30.),
-                                &name,
-                                font(13.5),
-                                c.fg,
-                            );
-                            if file.size > 0 {
-                                p.text(
-                                    a.right_center() - vec2(191., 0.),
-                                    Align2::RIGHT_CENTER,
-                                    bytes(file.size),
-                                    font(12.),
-                                    c.sub,
-                                );
-                            }
-                            let changed = file.convert.needed(&file.source_name());
-                            if !changed {
-                                mark(
-                                    p,
-                                    a.right_center() - vec2(149., 0.),
-                                    "check",
-                                    15.,
-                                    c.success,
-                                );
-                            }
-                            clipped(
-                                p,
-                                rect(a.right() - 134., a.top(), 104., 30.),
-                                &conversion::summary(file),
-                                font(12.5),
-                                if changed { c.gold } else { c.sub },
-                            );
-                        }
-                        r.on_hover_text(format!("{name}  {}", file.issue));
-                        if items.len() > 1
-                            && tool(
-                                ui,
-                                rect(a.right() - 30., a.top(), 30., 30.),
-                                "x",
-                                "Bỏ khỏi lượt tải",
-                                c,
-                            )
-                        {
-                            remove = Some(i);
-                        }
-                    }
-                });
             if let Some(i) = remove {
                 items.remove(i);
                 self.browser.remove(i);
                 self.url = self.browser[0].url.clone();
             }
-            let (mut a, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
-            if items.len() > 4 {
-                let toggle = a.with_min_x(a.right() - 144.);
-                let (icon, label) = if expanded {
-                    ("chevron-up", "Thu gọn")
-                } else {
-                    ("chevron-down", "Xem thêm")
-                };
-                if chip(ui, toggle, icon, label, false, c).clicked() {
-                    self.bulk.expanded = !expanded;
-                }
-                a.max.x = toggle.left() - 8.;
-            }
-            ui.painter()
-                .rect(a, 6., c.bg, Stroke::new(1_f32, c.line), StrokeKind::Inside);
-            mark(
-                ui.painter(),
-                a.center() - vec2(88., 0.),
-                "plus",
-                14.,
-                c.gold,
-            );
-            ui.painter().text(
-                a.center(),
-                Align2::CENTER_CENTER,
-                "Kéo thả để thêm tệp",
-                font(13.),
-                c.sub,
-            );
             (items, false)
         } else {
             let (input, enter) = self.single_file(ui, s, c);
@@ -539,7 +407,6 @@ impl Desktop {
         {
             ui.colored_label(c.red, "Thiếu công cụ video trong thư mục bin.");
         }
-        inputs.retain(|file| file.local_file.is_none() || file.convert.needed(&file.filename));
         (inputs, enter)
     }
 }

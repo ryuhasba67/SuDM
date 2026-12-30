@@ -1,5 +1,21 @@
 # Tiến độ Su Download Manager
 
+## 30/12/2026 · Chuẩn bị phát hành v0.3.2
+
+- Xác nhận GitHub đang phân phối v0.3.1 và main ở 6f87a28. Đồng bộ phiên bản trong Cargo, tài nguyên Windows, manifest, ghi chú phát hành và workflow cho tag v0.3.2.
+- Đạt `cargo fmt --check`, `git diff --check`, `cargo test --release --locked --offline` (72 đạt, 21 bỏ qua mặc định), `cargo build --release --locked --offline`, 6 bài media_fixture và packaged_update. Đạt Deno `check --cached-only` và `run --cached-only --allow-read tools/check-ui.js`. Chưa kiểm tra tiện ích trên Chrome/Edge thật.
+- Đã chạy `tools/package.ps1 -Offline -Draft`, xác minh phiên bản 0.3.2 của EXE và tiện ích, đối chiếu 24/24 tệp ZIP, chạy EXE bằng hồ sơ mẫu, thu gọn và khôi phục. Đạt 5 ca `tools/test-update.ps1 -Draft` và nâng cấp bản sao 0.3.1 lên 0.3.2 khớp 24/24 tệp.
+- ZIP Windows x64 cục bộ 224.426.578 byte, SHA-256 `e925e051bfe9864948bd4df3c3cc322ac8700ace0cb4a65c83f2500af424d360`. GitHub Actions sẽ build từ tag v0.3.2 và kiểm tra SHA-256 của gói tải lên trước khi công bố.
+
+## 30/12/2026 · Bản thử sau phản hồi về tải hàng loạt v0.3.1
+
+- Tiếp tục từ tag v0.3.1 tại 6f87a28 trong SuDM-release-031. Giữ phiên bản 0.3.1 cho bản thử, chưa phát hành. Căn giữa **Xem thêm** và **Thu gọn**, bỏ vùng kéo thả, giữ đuôi khi rút gọn tên trong danh sách, dòng **Sẽ lưu**, cửa sổ chính và thu gọn. Các tác vụ cục bộ đã lưu từ trước vẫn đọc được.
+- Bấm tên hoặc bút chì để đổi tên từng mục ở hộp thoại trình duyệt và **Thêm nhiều liên kết** khi tắt đánh số. Enter, dấu tích hoặc chuyển sang chỗ khác để lưu. Esc hoặc × trong ô sửa để hủy. Giữ định dạng nguồn riêng với tên mới và đuôi kết quả. Gộp PDF lấy tên từ ảnh đầu tiên.
+- Popup và menu nổi của tiện ích dùng ô chọn bo góc màu vàng, dấu gạch cho trạng thái chọn một phần và nền riêng cho dòng đã chọn. Chỉ thu gọn phần tên trước đuôi tệp.
+- Đạt `cargo fmt --check`, `git diff --check`, `cargo test --release --locked --offline` (72 đạt, 21 bỏ qua mặc định), `cargo build --release --locked --offline`, Deno `check --cached-only` cho extension và `run --cached-only --allow-read tools/check-ui.js`. Đã thử bằng egui với tên tiếng Việt, tên không hợp lệ, hủy sửa, thu gọn, đổi WebP sang JPG trong hàng đợi, bỏ mục còn một tệp và chế độ đánh số.
+- Đã xem cửa sổ Windows của `native_browser_dialog` với SUDM_PREVIEW_DIALOG=1 và SUDM_PREVIEW_BATCH=1. Chạy EXE portable với dữ liệu mẫu trong hồ sơ riêng, kiểm tra cửa sổ chính, thu gọn và khôi phục. Ảnh ở target/batch-view.png, target/batch-expand.png và target/batch-editor.png. Chưa xác nhận trực quan checkbox hoặc ghép nối trên trình duyệt thật. Chrome và Edge headless không xuất được ảnh trong môi trường thử, kiểm thử tiện ích dùng DOM mô phỏng.
+- Đạt `tools/package.ps1 -Offline -Draft` và `cargo test --release --locked --offline packaged_update -- --ignored`. Đối chiếu SHA-256 khớp 24/24 tệp. EXE và manifest đều 0.3.1. Gói dist/draft/SuDM-Windows-x64.zip dài 224.427.075 byte, SHA-256 `8904f1f76ba32c42aad30528ff3913a3d08befa35682bb6c82d82b37353ecaef`.
+
 ## 30/12/2026 · Chuẩn bị phát hành v0.3.1
 
 - Đã xác nhận v0.3.0 là bản ổn định trên GitHub tại daa0c96. Hợp nhất draft/download-conversion đến ac1cd9f vào main bằng fast-forward. Đồng bộ Cargo, tài nguyên Windows, manifest, ghi chú phát hành và workflow cho v0.3.1.

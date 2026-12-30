@@ -33,8 +33,10 @@ function douyinStream(u) {
   return type === "video_mp4" || type === "video/mp4";
 }
 function leaf(value) {
-  return (value || "").split(/[\\/]/).pop().replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, "").trim()
-    .slice(0, 255);
+  const name = (value || "").split(/[\\/]/).pop().replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  if (name.length <= 255) return name;
+  const ext = name.match(/\.[a-z0-9]{1,15}$/i)?.[0] || "";
+  return name.slice(0, 255 - ext.length).replace(/[\uD800-\uDBFF]$/, "") + ext;
 }
 function dispositionFilename(header) {
   // Quoted names can contain semicolons. Prefer RFC 5987 filename* in UTF-8.
@@ -87,15 +89,23 @@ function item(url, kind, size = 0, filename = "", mime = "") {
 function mediaLabel(entry, number) {
   if (entry.kind === "Trang") return "Video từ trang";
   const name = entry.filename || entry.name || "";
-  const stem = name.replace(/\.[a-z0-9]{1,8}$/i, "");
+  const stem = name.replace(/\.[a-z0-9]{1,15}$/i, "");
   const opaque = /^(?:[0-9_-]{8,}|[a-f0-9-]{20,}|[a-z0-9_-]{22,})$/i.test(stem) &&
     (/\d/.test(stem) || /[A-Z].*[a-z]/.test(stem));
   const prefix = entry.kind + " " + number;
   if (!stem || opaque || /^(index|master|playlist|videoplayback|download|blob|stream)$/i.test(stem)) {
-    return prefix;
+    return prefix + name.slice(stem.length);
   }
-  const short = name.length > 32 ? name.slice(0, 21) + "…" + name.slice(-9) : name;
-  return prefix + " · " + short;
+  return prefix + " · " + name;
+}
+// Only the first flex item can shrink. The extension stays visible at narrow widths.
+function mediaTitle(label) {
+  const title = document.createElement("span"), stem = document.createElement("span");
+  title.className = "media-title";
+  const suffix = label.match(/\.[a-z0-9]{1,15}$/i)?.[0] || "";
+  stem.textContent = label.slice(0, label.length - suffix.length);
+  title.append(stem, suffix);
+  return title;
 }
 function mediaSize(size) {
   if (!Number.isFinite(size) || size <= 0) return "";

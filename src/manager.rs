@@ -399,7 +399,7 @@ impl Input {
     pub fn source_name(&self) -> String {
         if let Ok(url) = parse_url(&self.url) {
             if self.media(&url) {
-                self.preview(&url)
+                self.source_preview(&url)
             } else {
                 self.suggested(&url).unwrap_or_else(|| filename(&url))
             }
@@ -469,9 +469,12 @@ impl Input {
         None
     }
     pub fn preview(&self, url: &Url) -> String {
-        if let Some(name) = &self.custom_name {
-            return clean_name(name);
-        }
+        self.custom_name
+            .as_deref()
+            .map(clean_name)
+            .unwrap_or_else(|| self.source_preview(url))
+    }
+    fn source_preview(&self, url: &Url) -> String {
         if let Some(ext) = self.output.audio_extension() {
             let name = self.suggested(url).unwrap_or_else(|| filename(url));
             let stem = Path::new(&name)

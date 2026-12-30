@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.3.1
+# Su Download Manager (SuDM) · 0.3.2
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -32,8 +32,9 @@ Chọn **Đổi định dạng** cạnh tên tệp. Mặc định là **Giữ ng
 | PDF | Word (DOCX) |
 | DOCX, XLSX, PPTX | PDF |
 
-- **Tải hàng loạt** cho phép chọn riêng theo nhóm trong hộp thoại trình duyệt và **Thêm nhiều liên kết**. Hộp thoại trình duyệt hiện tối đa 4 dòng. Bấm **Xem thêm** để xem tối đa 7 dòng, cuộn trong danh sách nếu còn tệp, hoặc bấm **Thu gọn**. Các dòng ẩn vẫn được xử lý. Bấm **×** để bỏ một mục trước khi tải.
-- Nếu chọn JPG cho 3 ảnh WebP và 1 ảnh JPG, SuDM đổi 3 ảnh WebP và lưu nguyên nội dung ảnh JPG. JPG và JPEG được coi là cùng định dạng. Trong hộp thoại tải nhiều tệp từ trình duyệt, có thể kéo thêm tệp từ Explorer. SuDM chỉ xử lý tệp cục bộ cần đổi hoặc gộp. Tệp kéo vào được giữ tại vị trí gốc. Nếu nén trùng tên với tệp gốc trong cùng thư mục, SuDM thêm số vào tên bản nén.
+- **Tải hàng loạt** cho phép chọn riêng theo nhóm trong hộp thoại trình duyệt và **Thêm nhiều liên kết**. Danh sách ban đầu hiện tối đa 4 dòng. Bấm **Xem thêm** để xem tối đa 7 dòng, cuộn trong danh sách nếu còn tệp, hoặc bấm **Thu gọn**. Các dòng ẩn vẫn được xử lý. Trong hộp thoại trình duyệt, bấm **×** để bỏ một mục trước khi tải.
+- Bấm tên tệp hoặc biểu tượng bút chì để đổi tên. Nhấn **Enter** hoặc bấm dấu tích để lưu, **Esc** để hủy. SuDM giữ phần đuôi và tự cập nhật theo định dạng đầu ra. Khi tên dài, rê chuột lên tên để xem đầy đủ. Trong **Thêm nhiều liên kết**, tắt **Đánh số từ 001** để đặt tên riêng từng tệp.
+- Nếu chọn JPG cho 3 ảnh WebP và 1 ảnh JPG, SuDM đổi 3 ảnh WebP và lưu nguyên nội dung ảnh JPG. JPG và JPEG được coi là cùng định dạng.
 - **PDF** tạo một tệp cho mỗi ảnh. **Gộp PDF** tạo một tài liệu theo thứ tự danh sách, lấy tên ảnh đầu tiên. Ảnh trong PDF dùng JPEG nền trắng. Đổi ảnh có độ trong suốt sang JPG cũng dùng nền trắng. Mỗi ảnh sau giải mã được giới hạn ở 256 MiB.
 - Khi gộp PDF, mỗi ảnh có tiến độ tải riêng. Nếu bạn đổi nơi lưu giữa chừng, SuDM giữ các phần đã tải trong thư mục tạm ban đầu và lưu PDF ở nơi mới. Giữ ổ cũ kết nối cho đến khi tác vụ kết thúc. SuDM dọn thư mục tạm sau khi lưu thành công hoặc khi bạn gỡ tác vụ.
 - **Nén nhẹ** xuất ảnh WebP, video MP4 hoặc âm thanh MP3. Dung lượng thực tế phụ thuộc nguồn và có thể tăng. Nén và chuyển mã có thể làm giảm chất lượng. GIF không có tiếng. Để tách âm thanh, video phải có luồng âm thanh.
@@ -85,7 +86,7 @@ Chọn **Cập nhật và mở lại** để tải, kiểm tra SHA-256, giải n
 
 SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
 
-Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.3.1` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.3.2` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
 
 ## Khôi phục lượt tải và đổi ổ lưu
 
@@ -93,7 +94,7 @@ Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và e
 
 - Nếu đã tải một phần, SuDM cần tệp tạm và mốc tiến độ hợp lệ, máy chủ hỗ trợ Range, kích thước và ETag mạnh trùng khớp. Chỉ khớp tên, dung lượng hoặc ngày sửa là chưa đủ. SuDM kiểm tra tối đa 64 KiB đầu mỗi phần đã lưu khi cùng nguồn và đường dẫn. Khi đổi máy chủ hoặc đường dẫn, SuDM đọc lại toàn bộ số byte đã lưu từ nguồn mới để so sánh. Bước này có thể dùng nhiều băng thông.
 - Khi kiểm tra không đạt, liên kết cũ và phần tải dở được giữ lại. Nếu chưa có dữ liệu, SuDM có thể nhận tệp mới từ đầu. Chức năng thay liên kết áp dụng cho tệp trực tiếp. Video do yt-dlp xử lý dùng cơ chế riêng của công cụ.
-- Với lượt từ trình duyệt, tiện ích 0.3.1 gửi thêm địa chỉ trang nguồn nếu biết. Địa chỉ trang này được bỏ phần truy vấn và phần sau dấu # trước khi lưu trong lịch sử. Một số trang vì thế có thể mở ở danh sách chung. URL tải vẫn được giữ nguyên để tải tiếp.
+- Với lượt từ trình duyệt, tiện ích 0.3.2 gửi thêm địa chỉ trang nguồn nếu biết. Địa chỉ trang này được bỏ phần truy vấn và phần sau dấu # trước khi lưu trong lịch sử. Một số trang vì thế có thể mở ở danh sách chung. URL tải vẫn được giữ nguyên để tải tiếp.
 
 **Khi mất kết nối.** SuDM giới hạn thời gian kết nối 12 giây và chờ mỗi lần đọc HTTP 30 giây. Luồng tải theo phần có thể thử lại nhanh hai lần khi gián đoạn. Với lỗi mạng tạm thời hoặc HTTP 408, 425, 429, 500, 502, 503, 504, lượt tải nhường chỗ trong hàng đợi và thử lại tối đa 6 lần sau 3, 6, 12, 24, 48 và 90 giây. Nếu máy chủ yêu cầu chờ lâu hơn, SuDM tôn trọng Retry-After dạng giây tới 300 giây, còn giá trị lớn hơn hoặc không đọc được sẽ dừng tự thử. Bấm **Tạm dừng** để ngừng chờ. Nguồn không hỗ trợ tải tiếp an toàn có thể cần tải lại từ đầu.
 
@@ -135,7 +136,7 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng và tiện ích 0.3.1** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.3.2** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
 
 SuDM chỉ cập nhật thư mục **extension** cạnh EXE đang chạy. Nếu có nhiều bản portable, mở **Tiện ích trình duyệt** trong app để xem và sao chép đúng đường dẫn. Nút **Tải lại** của trình duyệt đọc lại thư mục đã nạp. Nếu sai thư mục, tắt tiện ích cũ, nạp đúng thư mục rồi ghép nối lại.
 
@@ -191,7 +192,7 @@ Các đường dẫn xuất báo cáo và tài liệu được tạo theo yêu c
 - Các luồng HLS/DASH và trang web do yt-dlp xử lý. Tùy nguồn, số luồng thực và khả năng tiếp tục sẽ khác nhau. Tiến độ media có thể bắt đầu lại khi chuyển từ video sang âm thanh. Tùy chọn độ phân giải là mức tối đa cho các định dạng có sẵn, không chuyển mã.
 - HTTP chỉ chia phần nếu máy chủ hỗ trợ Range. Với tệp nhỏ hoặc máy chủ bỏ qua Range, SuDM tải một luồng. Tiếp tục tải theo phần cần ETag mạnh hoặc Last-Modified còn khớp. Nếu không đủ thông tin, SuDM tải lại từ đầu. Thư mục `.sudm-<id>` nằm trong thư mục tạm đã chọn hoặc nơi lưu dự kiến nếu để trống. Dung lượng hiển thị của tệp tạm có thể bằng kích thước tệp đích ngay từ đầu. Xem tiến độ trong app để biết số byte thực đã tải. Lần đầu tiếp tục một lượt từ bản cũ có thể cần thêm chỗ trống để chuyển các phần đã lưu.
 - Extension dùng quyền đọc URL và siêu dữ liệu phản hồi HTTP/HTTPS để phát hiện media trong tab, cùng quyền downloads để nhận các lượt tải của trình duyệt. Danh sách tạm nằm trong bộ nhớ phiên trình duyệt. Khi thao tác tải hoặc khi trình duyệt bắt đầu tải và tính năng nhận lượt tải đang bật, tiện ích chuyển URL, tên tệp, dung lượng nếu biết, loại nội dung và chế độ tải cho app qua 127.0.0.1:47821. Nếu không kết nối được, kiểm tra app đang mở, cổng khả dụng và mã ghép nối còn đúng.
-- Cấu hình, lịch sử (gồm thư mục gần đây, đường dẫn tệp kéo vào đang chờ xử lý và URL có thể chứa token) và mã ghép nối nằm trong %LOCALAPPDATA%\SuDM\queue.json. Tránh chia sẻ tệp này. Bản portable chưa được ký số.
+- Cấu hình, lịch sử (gồm thư mục gần đây, đường dẫn tệp cục bộ từ lượt tải cũ và URL có thể chứa token) và mã ghép nối nằm trong %LOCALAPPDATA%\SuDM\queue.json. Tránh chia sẻ tệp này. Bản portable chưa được ký số.
 
 ## Phát triển từ mã nguồn
 

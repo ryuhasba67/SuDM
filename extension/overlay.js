@@ -61,9 +61,17 @@
     #status{padding:9px 12px;width:max-content;max-width:min(264px,100vw - 8px);overflow-wrap:anywhere}
     .choice,#all{display:flex;align-items:center;border-radius:6px;padding:0 8px;gap:8px}
     #all{position:sticky;top:0;background:#282521;cursor:pointer;padding-block:8px}
-    section input{margin:0;accent-color:var(--sudm-gold);cursor:pointer;width:15px;height:15px;flex:none}
+    section input{appearance:none;display:grid;place-content:center;margin:0;padding:0;cursor:pointer;width:17px;height:17px;flex:none;background:#191919;border:1px solid #81796d;border-radius:5px}
+    section input:focus-visible{outline-offset:2px}
+    :is(.choice,#all):hover input{border-color:var(--sudm-gold)}
+    section input:is(:checked,:indeterminate){background:var(--sudm-gold);border-color:var(--sudm-gold)}
+    section input:checked::before{content:"";width:8px;height:4px;border:solid #281c0c;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+    section input:indeterminate::before{content:"";width:9px;height:2px;border-radius:1px;background:#281c0c}
+    .choice:has(input:checked){background:#352c20;box-shadow:inset 0 0 0 1px #705533}
+    @media (forced-colors:active){section input{appearance:auto}section input::before{display:none}}
     .choice button{flex:1;min-width:0;display:block;text-align:left;padding:7px 0;background:none}
-    .choice span,.choice small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    .choice .media-title{display:flex;white-space:nowrap}
+    .media-title>span,.choice small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
     .choice small{font-size:11px;font-weight:400;color:#bdbdbd}
     .choice[aria-current=true] span{color:var(--sudm-gold)}
     .formats, #quality{width:100%;color:var(--sudm-gold);padding:7px;background:#2a251e;border-radius:6px}
@@ -574,7 +582,7 @@
       }
       const button = make("button", row);
       button.type = "button";
-      make("span", button).textContent = name;
+      button.append(mediaTitle(name));
       if (meta.length) make("small", button).textContent = meta.join(" · ");
       button.title = filename || entry.name;
       button.onclick = (event) => {

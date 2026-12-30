@@ -1,18 +1,12 @@
-SuDM 0.3.1 cho phép đổi định dạng sau khi tải, gộp nhiều ảnh thành một tệp PDF và chọn nhanh thư mục gần đây.
+SuDM 0.3.2 cho phép đổi tên từng tệp khi tải hàng loạt, giữ đuôi tệp khi tên dài và làm rõ các mục đã chọn trong tiện ích.
 
 ## Điểm mới
 
-- Chọn định dạng đầu ra cho từng tệp hoặc cả nhóm. SuDM mặc định giữ nguyên tệp. Bạn có thể chuyển ảnh sang JPG, PNG hoặc WebP, tạo PDF, đổi video sang MP4 hoặc GIF, tách âm thanh và nén nhẹ.
-- Chọn **Gộp PDF** để xếp ảnh theo thứ tự danh sách. Trong hộp thoại tải nhiều tệp từ trình duyệt, bạn có thể kéo thêm tệp từ Explorer hoặc bỏ từng mục.
-- Chọn lại một trong 10 thư mục gần nhất tại **Lưu vào**. Mở **Cài đặt nâng cao** để chỉnh số luồng, ưu tiên và tốc độ.
-
-## Độ tin cậy
-
-- SuDM dừng trước khi lưu nếu FFmpeg báo lỗi hoặc phát hiện kết quả bị thiếu thời lượng.
-- Khi gộp PDF, SuDM kiểm tra trùng và tải tiếp theo từng ảnh. Đổi nơi lưu vẫn giữ các phần đã tải trong thư mục tạm ban đầu đến khi hoàn tất.
+- Bấm tên tệp hoặc bút chì để đổi tên từng mục. Nhấn **Enter** để lưu hoặc **Esc** để hủy. Trong **Thêm nhiều liên kết**, tắt **Đánh số từ 001** để đặt tên riêng.
+- SuDM giữ phần đuôi khi rút gọn tên dài và tự cập nhật đuôi theo định dạng đầu ra. Khi gộp PDF, đổi tên ảnh đầu tiên để đặt tên cho tài liệu.
+- Căn giữa **Xem thêm** và **Thu gọn**. Bỏ vùng kéo thả không hoạt động trong hộp thoại tải từ trình duyệt.
+- Tiện ích hiển thị ô vàng có dấu tích khi chọn tệp và dấu gạch ngang khi chỉ chọn một phần danh sách.
 
 ## Cập nhật trên Windows x64
 
-Giải nén toàn bộ **SuDM-Windows-x64.zip** hoặc cập nhật trong ứng dụng. Tải lại tiện ích 0.3.1 từ thư mục **extension** cạnh **SuDM.exe**, rồi làm mới các tab đang mở.
-
-Đổi tài liệu Office sang PDF hoặc PDF sang DOCX cần cài LibreOffice. Bố cục có thể thay đổi khi chuyển PDF sang DOCX.
+Giải nén toàn bộ **SuDM-Windows-x64.zip** hoặc cập nhật trong ứng dụng. Tải lại tiện ích 0.3.2 từ thư mục **extension** cạnh **SuDM.exe**, rồi làm mới các tab đang mở.

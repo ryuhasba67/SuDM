@@ -1,7 +1,11 @@
 use super::{preferences::hint, *};
 use crate::manager::{Priority, clean_name, parse_url};
 use anyhow::{Context as _, Result, ensure};
-use std::{collections::HashSet, io::Read, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    path::Path,
+};
 
 #[derive(Default)]
 pub(super) struct Options {
@@ -186,7 +190,8 @@ fn bulk_txt_limits_and_duplicates() -> Result<()> {
 }
 #[derive(Default)]
 pub(super) struct Bulk {
-    pub(super) expanded: bool,
+    pub(super) list: batch::List,
+    names: HashMap<String, String>,
     pub(super) targets: [crate::convert::Target; 5],
     text: String,
     prefix: String,
@@ -223,6 +228,7 @@ impl Bulk {
         if self.text.len() > MAX_TEXT {
             return;
         }
+        self.list = Default::default();
         let mut seen = HashSet::new();
         for raw in self.text.trim_start_matches('\u{feff}').split_whitespace() {
             let Ok(url) = parse_url(raw) else {
@@ -236,6 +242,7 @@ impl Bulk {
             self.parsed
                 .push((url.to_string(), crate::manager::is_media(&url)));
         }
+        self.names.retain(|url, _| seen.contains(url));
     }
     fn fresh<'a>(&'a self, jobs: &[Job]) -> Vec<&'a str> {
         let mut pending = HashSet::new();
@@ -367,6 +374,20 @@ impl Bulk {
         );
         let mut items = self.inputs(fresh, opts)?;
         conversion::groups(ui, &mut items, &mut self.targets, c);
+        if self.numbered {
+            self.list = Default::default();
+        } else {
+            for item in &mut items {
+                item.custom_name = self.names.get(&item.url).cloned();
+            }
+            self.list.show(ui, &mut items, false, c);
+            for item in &items {
+                if let Some(name) = &item.custom_name {
+                    self.names.insert(item.url.clone(), name.clone());
+                }
+            }
+            ensure!(!self.list.invalid(), "Hãy kiểm tra tên tệp.");
+        }
         conversion::requirements(ui, &items, c);
         Ok(items)
     }

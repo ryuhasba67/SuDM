@@ -28,6 +28,9 @@ expect(
   "Social pages",
 );
 expect(!item("blob:test") && !item("file:///fake"), "Unsafe URL");
+const longName = "Khung cảnh mùa thu ".repeat(18) + ".WEBP";
+const longEntry = item("https://example.org/long.webp", "Ảnh", 1234, longName);
+expect(longEntry.filename.length <= 255 && longEntry.filename.endsWith(".WEBP"), "Keep long filename suffix");
 expect(social("https://v.douyin.com/-Example/") && social("https://www.douyin.com/?modal_id=123"), "Douyin links");
 expect(!social("https://www.facebook.com/watch/") && !social("https://notdouyin.com/video/123"), "No feed or lookalike");
 const manifest = JSON.parse(read("extension/manifest.json"));
@@ -92,6 +95,11 @@ await scan();
 resolveOldScan([item("https://example.org/stale.mp4", "Video")]);
 await oldScan;
 expect(!popup.getElementById("entries").textContent.includes("stale.mp4"), "Ignore late scan from previous tab");
+chrome.tabs.sendMessage = async () => [longEntry];
+await scan();
+const title = popup.querySelector("#entries .media-title");
+expect(title.lastChild.textContent === ".WEBP" && title.textContent.endsWith(longEntry.filename),
+  "Only truncate the filename stem");
 
 // Exercise the actual service worker against fake Chromium events and a local bridge stub.
 const noop = { addListener() {} };
@@ -726,6 +734,7 @@ mediaEntries = [2, 1].map((n) => item("https://example.org/AQN24BKsMc1JA7Yze-YRY
 hover(100);
 await root.querySelector("#more").onclick({ isTrusted: true });
 const menuText = root.querySelector("section").textContent;
+expect([...root.querySelectorAll(".choice .media-title")].filter((t) => t.lastChild.textContent === ".mp4").length === 2, "Preserve opaque video extension");
 expect(!menuText.includes("AQN24") && menuText.includes("Video 1") && menuText.includes("Video 2"), "Number opaque videos");
 expect(menuText.indexOf("1.0 MB") < menuText.indexOf("2.0 MB"), "Network sources in detection order");
 listeners.keydown({ key: "Escape" });

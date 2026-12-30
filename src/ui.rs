@@ -8,6 +8,7 @@ use Status::*;
 use egui::*;
 use std::{path::PathBuf, time::Duration};
 
+mod batch;
 mod bulk;
 mod conversion;
 mod dialog;
@@ -94,18 +95,46 @@ fn mark(p: &Painter, pos: Pos2, key: &str, size: f32, col: C) {
 fn text(p: &Painter, pos: Pos2, s: impl ToString, f: FontId, col: C) {
     p.text(pos, Align2::LEFT_CENTER, s.to_string(), f, col);
 }
-fn clipped(p: &Painter, r: Rect, s: &str, f: FontId, col: C) {
+fn clipped(p: &Painter, r: Rect, s: &str, f: FontId, col: C) -> f32 {
     let mut job = egui::text::LayoutJob::simple_singleline(s.into(), f, col);
     job.wrap.max_width = r.width().max(5.);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = p.layout_job(job);
+    let width = galley.size().x;
     p.galley(
         pos2(r.left(), r.center().y - galley.size().y / 2.),
         galley,
         col,
     );
+    width
 }
+// Reserve the suffix before laying out the stem, including at high DPI.
+fn split_filename(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(i) if i > 0 && (2..=16).contains(&(name.len() - i)) => name.split_at(i),
+        _ => (name, ""),
+    }
+}
+
+fn filename_label(p: &Painter, r: Rect, name: &str, font: FontId, color: C) -> bool {
+    let full = p.layout_no_wrap(name.into(), font.clone(), color);
+    if full.size().x <= r.width() {
+        p.galley(r.left_center() - vec2(0., full.size().y / 2.), full, color);
+        return false;
+    }
+    let (stem, suffix) = split_filename(name);
+    let tail = p.layout_no_wrap(suffix.into(), font.clone(), color);
+    if suffix.is_empty() || tail.size().x + font.size > r.width() {
+        clipped(p, r, name, font, color);
+    } else {
+        let start = r.with_max_x(r.right() - tail.size().x);
+        let x = r.left() + clipped(p, start, stem, font, color);
+        p.galley(pos2(x, r.center().y - tail.size().y / 2.), tail, color);
+    }
+    true
+}
+
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
 }
@@ -1226,44 +1255,11 @@ impl Desktop {
         let width = cols.status - left - 12.;
         let name = rect(left, y - 22., width, 24.);
         let name_font = bold(if width < 130. { 13. } else { 14. });
-        let full = p.layout_no_wrap(j.name.clone(), name_font.clone(), c.fg);
-        if full.size().x <= width {
-            p.galley(
-                name.left_center() - vec2(0., full.size().y / 2.),
-                full,
-                c.fg,
-            );
-        } else {
-            // Keep the last few characters as well as the extension to distinguish similar files.
-            let stem = j
-                .name
-                .rsplit_once('.')
-                .filter(|(_, ext)| ext.len() <= 10)
-                .map_or(j.name.as_str(), |(stem, _)| stem);
-            let split_at = if width < 130. {
-                stem.len()
-            } else {
-                stem.char_indices()
-                    .rev()
-                    .nth(4)
-                    .map_or(stem.len(), |(i, _)| i)
-            };
-            let (prefix, suffix) = j.name.split_at(split_at);
-            let tail = p.layout_no_wrap(suffix.into(), name_font.clone(), c.fg);
-            if tail.size().x + 24. <= width {
-                let split = name.right() - tail.size().x;
-                clipped(p, name.with_max_x(split), prefix, name_font, c.fg);
-                p.galley(
-                    pos2(split, name.center().y - tail.size().y / 2.),
-                    tail,
-                    c.fg,
-                );
-            } else {
-                clipped(p, name, &j.name, name_font, c.fg);
-            }
-            if resp.hovered() && ui.rect_contains_pointer(name) {
-                resp.on_hover_text(&j.name);
-            }
+        if filename_label(p, name, &j.name, name_font, c.fg)
+            && resp.hovered()
+            && ui.rect_contains_pointer(name)
+        {
+            resp.on_hover_text(&j.name);
         }
         let sub = if !j.error.is_empty() {
             j.error.clone()

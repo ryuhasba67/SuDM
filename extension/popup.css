@@ -44,7 +44,7 @@ button:disabled { opacity: .5; cursor: default; }
 #page { width: 100%; padding: 11px; font-size: 14px; }
 #quality { white-space: nowrap; padding: 12px; }
 #formats { padding: 10px 0 0; }
-#source { font-size: 13px; overflow-wrap: anywhere; }
+#source { font-size: 13px; min-width: 0; }
 #choices { max-height: 235px; overflow: auto; color: var(--muted); scrollbar-width: thin; }
 #choices button { width: 100%; margin-top: 5px; justify-content: start; text-align: left; }
 .row img { border-radius: 4px; }
@@ -92,13 +92,51 @@ nav { padding-top: 8px; gap: 2px; border-bottom: 1px solid var(--line); }
 nav button { flex: auto; color: var(--muted); background: transparent; padding: 9px 4px; border-radius: 0; }
 nav .on { color: var(--gold); box-shadow: inset 0 -2px; }
 #selection { padding: 7px 6px; font-size: 12px; }
+#sources input[type=checkbox] {
+  appearance: none;
+  display: grid;
+  place-content: center;
+  width: 17px;
+  height: 17px;
+  background: #191919;
+  border: 1px solid #81796d;
+  border-radius: 5px;
+}
+#sources label:hover input:enabled { border-color: var(--gold); }
+#sources input:is(:checked, :indeterminate) {
+  background: var(--gold);
+  border-color: var(--gold);
+}
+#sources input:checked::before {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border: solid #281c0c;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+#sources input:indeterminate::before {
+  content: "";
+  width: 9px;
+  height: 2px;
+  border-radius: 1px;
+  background: #281c0c;
+}
+#sources input:disabled { cursor: default; opacity: .5; }
+@media (forced-colors: active) {
+  #sources input[type=checkbox] { appearance: auto; }
+  #sources input::before { display: none; }
+}
+.media-title { display: flex; white-space: nowrap; }
+.media-title > span { overflow: hidden; text-overflow: ellipsis; }
 #batch, #clearSelection { padding: 6px 10px; }
 #clearSelection { margin-left: auto; color: var(--muted); background: transparent; }
 #clearSelection:hover { color: var(--gold); }
 #entries { max-height: 186px; overflow: auto; scrollbar-width: thin; }
 .row { border-radius: 8px; padding: 7px 6px; background: #202020; }
 .row + .row { margin-top: 4px; }
-.row:has(input:checked) { background: #352c20; }
+.row:hover { background: #292723; }
+.row:has(input:checked) { background: #352c20; box-shadow: inset 0 0 0 1px #705533; }
 .row svg { color: var(--gold); flex: none; }
 .row div, #siteRow span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .row small { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }

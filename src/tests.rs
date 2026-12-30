@@ -347,6 +347,17 @@ fn desktop_bulk_and_bandwidth() -> Result<()> {
     frame(vec![]);
     frame(vec![Event::Paste("https://example.org/a.zip\nhttps://EXAMPLE.ORG/a.zip#x\nfile:///tmp\nhttps://example.org/b.jpg".into())]);
     assert!(frame(vec![]).contains_key("2 mới  ·  1 trùng  ·  1 không hợp lệ"));
+    click!("a.zip");
+    frame(vec![]);
+    frame(vec![Event::Paste("Bộ ảnh".into())]);
+    frame(vec![Event::Key {
+        key: egui::Key::Enter,
+        pressed: true,
+        physical_key: None,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert!(frame(vec![]).contains_key("Bộ ảnh.zip"));
     click!("Đánh số từ 001");
     assert!(!frame(vec![]).contains_key("Cao"));
     click!("Cài đặt nâng cao");
@@ -919,7 +930,21 @@ fn native_browser_dialog() -> Result<()> {
     demo.filename = "Khám phá Đà Nẵng · 4K.mkv".into();
     demo.size = 845_509_827;
     demo.mode = "direct".into();
-    q.prompt(vec![demo])?;
+    if std::env::var_os("SUDM_PREVIEW_BATCH").is_some() {
+        let mut items = vec![demo];
+        for i in 1..=8 {
+            items.push(Input {
+                filename: format!(
+                    "Đà Nẵng ngày trở lại · Hoàng hôn trên bán đảo Sơn Trà {i:02}.webp"
+                ),
+                size: 1234567,
+                ..input(&format!("https://example.org/{i}.webp"))
+            });
+        }
+        q.prompt(items)?;
+    } else {
+        q.prompt(vec![demo])?;
+    }
     drop(q);
     native::run(m, true)
 }
@@ -1102,7 +1127,7 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     drop(q);
     assert_eq!(tmp.queue().lock().unwrap().jobs[0].lane_limit, Some(16));
     let body = r#"[
-        {"url":"https://example.org/0.webp","mode":"direct"},
+        {"url":"https://example.org/0.webp","mode":"direct","filename":"Một bức ảnh có tên rất dài để thử việc hiển thị đuôi tệp trên màn hình nhỏ.webp","size":204800},
         {"url":"https://example.org/1.webp"},{"url":"https://example.org/2.webp"},
         {"url":"https://example.org/3.webp"},{"url":"https://example.org/4.webp"},
         {"url":"https://example.org/5.webp"},{"url":"https://example.org/6.webp"},
@@ -1132,12 +1157,37 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     };
     assert!(has(&out, "Cài đặt nâng cao") && !has(&out, "Số luồng tối đa"));
     assert!(has(&out, "3.webp") && !has(&out, "4.webp"));
+    assert!(has(&out, ".webp") && !has(&out, "Kéo thả để thêm tệp"));
+    let key = |key| egui::Event::Key {
+        key,
+        pressed: true,
+        physical_key: None,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    click(&mut frame, &out, "2.webp");
+    frame(vec![egui::Event::Paste("Tên/cấm".into())]);
+    let out = frame(vec![]);
+    let out = click(&mut frame, &out, "Bắt đầu tải");
+    assert!(has(
+        &out,
+        "Tên tệp không hợp lệ. Kiểm tra ký tự và độ dài (tối đa 130 ký tự)."
+    ));
+    assert_eq!(m.lock().unwrap().jobs.len(), 1);
+    frame(vec![key(egui::Key::Escape)]);
+    let out = frame(vec![]);
+    assert!(has(&out, "2.webp"));
     let _ = frame(vec![]);
     let out = frame(vec![]);
     click(&mut frame, &out, "Xem thêm");
     frame(vec![]);
     let out = frame(vec![]);
     assert!(has(&out, "6.webp") && has(&out, "Thu gọn"));
+    click(&mut frame, &out, "5.webp");
+    frame(vec![egui::Event::Paste("Kỷ niệm 02.webp".into())]);
+    frame(vec![key(egui::Key::Enter)]);
+    let out = frame(vec![]);
+    assert!(has(&out, "Kỷ niệm 02.webp"));
     click(&mut frame, &out, "Thu gọn");
     frame(vec![]);
     let out = frame(vec![]);
@@ -1146,10 +1196,16 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     let out = frame(vec![]);
     let out = click(&mut frame, &out, "JPG");
     assert!(has(&out, "Đổi 9 tệp  ·  Giữ nguyên 1 tệp"));
+    click(&mut frame, &out, "1.webp");
+    frame(vec![egui::Event::Paste("Ảnh số 1".into())]);
+    let out = frame(vec![]);
     click(&mut frame, &out, "Bắt đầu tải");
     let q = m.lock().unwrap();
     assert!(q.prompts.is_empty() && q.pending.is_none());
     assert_eq!(q.jobs.len(), 11);
+    assert_eq!(q.jobs[4].name, "Kỷ niệm 02.jpg");
+    assert_eq!(q.jobs[8].name, "Ảnh số 1.jpg");
+    assert_eq!(q.jobs[8].source_ext, "webp");
     assert!(
         q.jobs[..10]
             .iter()
@@ -1187,8 +1243,32 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
         ));
     }
     click(&mut frame, &out, "Đóng");
-    assert!(!app.popup_open());
+    assert!(!has(&frame(vec![]), "Kết quả thêm tệp"));
     assert_eq!(m.lock().unwrap().jobs.len(), 12);
+    let files = ["remove", "keep"].map(|id| Input {
+        filename: format!("{id}.png"),
+        size: 2500,
+        ..input(&format!("https://example.org/{id}.png"))
+    });
+    m.lock().unwrap().prompt(files.into())?;
+    frame(vec![]);
+    let out = frame(vec![]);
+    click(&mut frame, &out, "remove.png");
+    frame(vec![egui::Event::Paste("Hủy tên này".into())]);
+    let out = frame(vec![]);
+    let x = icons::glyph("x").to_string();
+    let out = click(&mut frame, &out, &x);
+    assert!(has(&out, "remove.png") && has(&out, "keep.png"));
+    click(&mut frame, &out, "keep.png");
+    frame(vec![egui::Event::Paste("Tên giữ lại".into())]);
+    frame(vec![key(egui::Key::Enter)]);
+    let out = frame(vec![]);
+    click(&mut frame, &out, &x);
+    frame(vec![]);
+    let out = frame(vec![]);
+    assert!(has(&out, "Tên giữ lại.png") && !has(&out, "remove.png"));
+    click(&mut frame, &out, "Bắt đầu tải");
+    assert_eq!(m.lock().unwrap().jobs[0].name, "Tên giữ lại.png");
     Ok(())
 }
 #[test]

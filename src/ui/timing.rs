@@ -271,7 +271,7 @@ impl Desktop {
                     } else {
                         bytes(j.bytes)
                     };
-                    clipped(
+                    filename_label(
                         p,
                         rect(14., 40., right - 105., 23.),
                         &j.name,

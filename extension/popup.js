@@ -123,7 +123,7 @@ function formats(entry) {
   if (busy || !entry || !$("site").checked) return;
   $("sources").hidden = true;
   $("formats").hidden = false;
-  $("source").textContent = mediaLabel(entry, entries.indexOf(entry) + 1);
+  $("source").replaceChildren(mediaTitle(mediaLabel(entry, entries.indexOf(entry) + 1)));
   const panel = document.createElement("div");
   $("choices").replaceChildren(panel);
   showFormats(panel, entry, (choice) => submit([choice]), tab.id);
@@ -182,7 +182,7 @@ function render() {
     const text = document.createElement("div"), meta = document.createElement("small");
     const number = (counts.get(entry.kind) || 0) + 1;
     counts.set(entry.kind, number);
-    text.textContent = mediaLabel(entry, number);
+    text.append(mediaTitle(mediaLabel(entry, number)));
     text.title = entry.name;
     const size = entry.mode === "direct" && entry.size > 0 ? mediaSize(entry.size) : "";
     meta.textContent = [entry.playing && "Đang phát", entry.group && entry.variants > 1 && "Nhóm " + entry.group,

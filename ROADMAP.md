@@ -1,6 +1,6 @@
 # Lộ trình Su Download Manager (SuDM)
 
-Chốt ngày 29/12/2026, lấy mã nguồn 0.2.14 làm mốc. Đến 30/12/2026 đã phát hành 0.3.0 và kiểm thử 0.3.1 trên Windows x64. Các mục chưa đánh dấu cần thử thêm trên máy thật.
+Chốt ngày 29/12/2026, lấy mã nguồn 0.2.14 làm mốc. Đến 30/12/2026 đã phát hành 0.3.1 và chuẩn bị 0.3.2 trên Windows x64. Các mục chưa đánh dấu cần thử thêm trên máy thật.
 
 Sau mỗi phiên làm việc, cập nhật trạng thái của mốc đang làm và đánh dấu các mục đã kiểm tra đạt. Ghi ngày, thay đổi thực tế, kết quả kiểm thử và phần còn lại vào [nhật ký tiến độ](PROGRESS.md). Ghi riêng việc phát hành khi đã xác nhận.
 
@@ -53,7 +53,13 @@ Người dùng dự kiến cài bản mới nhất rồi mới phản hồi. M�
 
 - [x] Kiểm tra chuyển đổi ảnh, video và âm thanh, từ chối video hỏng, gộp PDF, phục hồi từng trang và kiểm tra trùng.
 - [x] Chạy thử cầu nối qua HTTP cục bộ, kiểm tra biểu mẫu tải và lịch sử thư mục, thử nâng cấp từ bản sao 0.3.0.
-- [ ] Thử HEIC, chuyển đổi tài liệu bằng LibreOffice và kéo thả tệp trong hộp thoại từ trình duyệt thật.
+- [ ] Thử HEIC và chuyển đổi tài liệu bằng LibreOffice.
+
+## 0.3.2 · Đổi tên khi tải hàng loạt
+
+- [x] Đổi tên từng tệp, giữ đuôi tệp khi tên dài, căn giữa nút mở rộng và bỏ vùng kéo thả.
+- [x] Cập nhật ô chọn ở popup và menu nổi. Kiểm tra trạng thái chọn một phần và chọn tất cả bằng DOM mô phỏng.
+- [ ] Xác nhận giao diện và ghép nối tiện ích trên Chrome và Edge.
 
 ## Quyết định về phạm vi
 
