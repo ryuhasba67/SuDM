@@ -1,6 +1,6 @@
 # Lộ trình Su Download Manager (SuDM)
 
-Chốt ngày 29/12/2026, lấy mã nguồn 0.2.14 làm mốc. Đến 30/12/2026 đã đóng gói thử cả 6 mốc. **Bản thử mới nhất là 0.3.0**. Chưa phát hành. Các mục chưa đánh dấu cần thử thêm trên máy thật.
+Chốt ngày 29/12/2026, lấy mã nguồn 0.2.14 làm mốc. Đến 30/12/2026 đã phát hành 0.3.0 và kiểm thử 0.3.1 trên Windows x64. Các mục chưa đánh dấu cần thử thêm trên máy thật.
 
 Sau mỗi phiên làm việc, cập nhật trạng thái của mốc đang làm và đánh dấu các mục đã kiểm tra đạt. Ghi ngày, thay đổi thực tế, kết quả kiểm thử và phần còn lại vào [nhật ký tiến độ](PROGRESS.md). Ghi riêng việc phát hành khi đã xác nhận.
 
@@ -42,12 +42,18 @@ Người dùng dự kiến cài bản mới nhất rồi mới phản hồi. M�
 - [x] Thêm cửa sổ luôn nổi theo dõi tiến độ và tốc độ. Đã thử mở, xác nhận thuộc tính luôn nổi và trở về cửa sổ chính trên bản portable.
 - [ ] Xác minh ngủ và tắt máy trên máy thử riêng. Thử thêm lượt tải đi qua giờ kết thúc trên mạng thật và nhiều màn hình với DPI khác nhau.
 
-## 0.3.0 · Hoàn thiện trải nghiệm — Đã đóng gói thử, chưa phát hành
+## 0.3.0 · Hoàn thiện trải nghiệm — Đã phát hành
 
 - [x] Đồng bộ nhãn dung lượng, hiện giờ dự kiến khi thêm tệp ngoài lịch tải, ẩn mã ghép nối và làm rõ cách gửi nhóm từ tiện ích. Kiểm tra danh sách dài và hai kích thước màn hình.
 - [x] Đo lại ghi trực tiếp 6,9 GB trên cả 0.2.14 và 0.3.0, đối chiếu từng byte. Thử tải HTTPS qua 8 và 16 luồng. Giữ mặc định 8 luồng, tối đa 16.
 - [x] Thử ghép nối và gửi nhóm bằng mô phỏng, tạm dừng và tiếp tục bằng bản portable tải HTTPS thật. Kiểm tra nâng cấp từ 6 bản sao 0.2.14–0.2.19.
-- [ ] Xác nhận quy trình liền mạch trên Chrome hoặc Edge thật với ứng dụng đang ghép nối. Môi trường thử chặn kết nối localhost với mã Windows 10013.
+- [ ] Xác nhận quy trình liền mạch trên Chrome hoặc Edge thật với ứng dụng đang ghép nối.
+
+## 0.3.1 · Đổi định dạng sau khi tải
+
+- [x] Kiểm tra chuyển đổi ảnh, video và âm thanh, từ chối video hỏng, gộp PDF, phục hồi từng trang và kiểm tra trùng.
+- [x] Chạy thử cầu nối qua HTTP cục bộ, kiểm tra biểu mẫu tải và lịch sử thư mục, thử nâng cấp từ bản sao 0.3.0.
+- [ ] Thử HEIC, chuyển đổi tài liệu bằng LibreOffice và kéo thả tệp trong hộp thoại từ trình duyệt thật.
 
 ## Quyết định về phạm vi
 

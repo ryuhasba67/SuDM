@@ -1,12 +1,18 @@
-SuDM 0.3.0 giúp duyệt lịch sử dài nhanh hơn, hiển thị thời gian còn lại và giữ lựa chọn khi quét lại trong tiện ích.
+SuDM 0.3.1 cho phép đổi định dạng sau khi tải, gộp nhiều ảnh thành một tệp PDF và chọn nhanh thư mục gần đây.
 
 ## Điểm mới
 
-- Theo dõi thời gian còn lại dưới tên tệp và rê chuột trên biểu đồ để xem tốc độ trong 60 giây gần nhất.
-- Nút **Thu gọn** mở cửa sổ luôn nổi. Khi thêm tệp ngoài khung giờ, nút xác nhận hiện giờ tải dự kiến.
-- Trong tiện ích, **Quét lại** giữ những nguồn đã chọn còn trên trang. Dùng **Bỏ chọn** để xóa lựa chọn ở tất cả nhóm. Nếu SuDM đang đóng, mở lại ứng dụng rồi bấm **Thử lại**.
-- Nếu nâng cấp từ 0.2.14, bạn cũng có thể chọn chất lượng video, thay liên kết hết hạn, đổi nơi lưu, giới hạn tốc độ, nhập TXT và đặt lịch tải hằng ngày.
+- Chọn định dạng đầu ra cho từng tệp hoặc cả nhóm. SuDM mặc định giữ nguyên tệp. Bạn có thể chuyển ảnh sang JPG, PNG hoặc WebP, tạo PDF, đổi video sang MP4 hoặc GIF, tách âm thanh và nén nhẹ.
+- Chọn **Gộp PDF** để xếp ảnh theo thứ tự danh sách. Trong hộp thoại tải nhiều tệp từ trình duyệt, bạn có thể kéo thêm tệp từ Explorer hoặc bỏ từng mục.
+- Chọn lại một trong 10 thư mục gần nhất tại **Lưu vào**. Mở **Cài đặt nâng cao** để chỉnh số luồng, ưu tiên và tốc độ.
 
-## Lưu ý
+## Độ tin cậy
 
-Sau khi cập nhật, tải lại tiện ích 0.3.0 từ thư mục extension cạnh SuDM.exe rồi làm mới các tab đang mở. Khi cần ghép nối, bấm **Sao chép mã** trong mục **Tiện ích trình duyệt**. Mã được ẩn trên màn hình.
+- SuDM dừng trước khi lưu nếu FFmpeg báo lỗi hoặc phát hiện kết quả bị thiếu thời lượng.
+- Khi gộp PDF, SuDM kiểm tra trùng và tải tiếp theo từng ảnh. Đổi nơi lưu vẫn giữ các phần đã tải trong thư mục tạm ban đầu đến khi hoàn tất.
+
+## Cập nhật trên Windows x64
+
+Giải nén toàn bộ **SuDM-Windows-x64.zip** hoặc cập nhật trong ứng dụng. Tải lại tiện ích 0.3.1 từ thư mục **extension** cạnh **SuDM.exe**, rồi làm mới các tab đang mở.
+
+Đổi tài liệu Office sang PDF hoặc PDF sang DOCX cần cài LibreOffice. Bố cục có thể thay đổi khi chuyển PDF sang DOCX.

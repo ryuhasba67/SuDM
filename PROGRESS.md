@@ -1,5 +1,12 @@
 # Tiến độ Su Download Manager
 
+## 30/12/2026 · Chuẩn bị phát hành v0.3.1
+
+- Đã xác nhận v0.3.0 là bản ổn định trên GitHub tại daa0c96. Hợp nhất draft/download-conversion đến ac1cd9f vào main bằng fast-forward. Đồng bộ Cargo, tài nguyên Windows, manifest, ghi chú phát hành và workflow cho v0.3.1.
+- Trên Windows x64, đạt `cargo fmt --check`, `git diff --check`, `cargo test --release --locked --offline` (72 đạt, 21 bỏ qua mặc định), `tools/package.ps1 -Draft -Offline`. Đạt thêm 9 bài media_fixture, https_download, https_refresh_link, packaged_update và 3 bài HTTP cục bộ ngoài sandbox. Đạt Deno `check --cached-only` và `run --cached-only --allow-read tools/check-ui.js`.
+- Đạt 5 ca `tools/test-update.ps1 -Draft` và nâng cấp một bản sao 0.3.0 lên 0.3.1 khớp 24/24 tệp. EXE và tiện ích cùng phiên bản. Đã chạy EXE trong hồ sơ tạm, kiểm tra cửa sổ chính, thu gọn và khôi phục, clip 6 giây, từ chối clip thiếu dữ liệu, tải ảnh HTTPS, đổi sang JPG, giữ PNG và gộp PDF hai trang. Chưa xác minh Chrome/Edge ghép nối thực tế, HEIC và LibreOffice.
+- Gói thử cục bộ 224.419.740 byte, SHA-256 `19a0f3a04713487141292b6f38f5cac17de812489d3fd026d8f471594da008a0`. GitHub Actions sẽ build lại từ tag v0.3.1 và xác minh SHA-256 của gói phát hành trước khi công bố.
+
 ## 30/12/2026 · Sửa lỗi chuyển đổi và gộp PDF trên Windows x64
 
 - Đọc luồng báo lỗi của FFmpeg song song với tiến trình, bỏ nội dung ngay sau khi đọc, kiểm tra luồng đầu ra và đối chiếu thời lượng khi có dữ liệu. Dung sai là giá trị lớn hơn giữa 0,5 giây và 2% thời lượng luồng đã chọn. Tách âm thanh ngắn hơn video vẫn hợp lệ. Khi lỗi, không công bố tệp chuyển đổi. Dùng chung kiểm tra lỗi FFmpeg cho tách âm thanh, đọc HEIC và nén ảnh.
