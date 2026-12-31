@@ -1,5 +1,18 @@
 # Tiến độ Su Download Manager
 
+## 31/12/2026 · Chuẩn bị phát hành v0.3.6
+
+- Bản vá cho thao tác mở lại SuDM từ khay hệ thống. GitHub đang ở v0.3.5, main tại ca2460d. Đồng bộ phiên bản 0.3.6 cho EXE, tiện ích, ghi chú, tài liệu và GitHub Actions. Tag v0.3.6 kích hoạt kiểm thử đầy đủ trên Windows, đóng gói và xác minh SHA-256 trước khi công bố.
+- Đạt `cargo fmt --check`, `cargo build --release --locked --offline`, 6 bài `media_fixture -- --ignored`, Deno `check --cached-only` và `run --cached-only --allow-read tools/check-ui.js`. Với `cargo test --release --locked --offline`, 77 đạt gồm cả hai bài mở từ khay, 21 bỏ qua, 1 lỗi cũ ở update_dialog_and_toast_activation khi ghi Registry. Chạy lại với `-- --skip update_dialog_and_toast_activation` đạt 77 bài. Giữ đầy đủ kiểm thử khi chạy trên GitHub.
+- Gói từ bản sao tools/package.ps1 -Draft -Offline trỏ ra dist/0.3.6. ZIP 224.457.679 byte, SHA-256 cục bộ `83b6e380516fea1132a4db06e3e8de6ba1f6701ee0f888c3789d3aabd6ad83e6`. EXE và manifest cùng phiên bản 0.3.6. Chạy thử với hồ sơ mẫu, thu gọn và khôi phục thành công. Đạt packaged_update và cả 5 trường hợp tools/test-update.ps1 -Draft trên bản sao cách ly. GitHub CLI báo 401 khi xác minh tài khoản trong môi trường thử, cần kiểm tra kết quả phát hành trên GitHub.
+
+## 31/12/2026 · Kiểm tra lại cập nhật khi mở từ khay
+
+- GitHub đã công bố v0.3.5 lúc 18:56 giờ Việt Nam. Mã cũ chỉ nhắc lại bản đã biết khi mở từ khay. Nếu bản mới xuất hiện sau lần kiểm tra ở đầu phiên thì có thể phải đợi 6 giờ. Nay cả nhấp trái và mục Mở SuDM đều cho kiểm tra nền ngay nếu chưa biết bản mới và đã bật kiểm tra tự động. Giới hạn kiểm tra từ khay một lần trong 60 giây. Nếu đã biết có bản mới, hiện lại ngay trừ khi người dùng đã tạm ẩn. Giữ nguyên yêu cầu cài thủ công và tiến độ tải.
+- Đạt `cargo fmt --check`, `cargo build --release --locked --offline`, `git diff --check`, Deno `check --cached-only` và `run --cached-only --allow-read tools/check-ui.js`. Với `cargo test --release --locked --offline`, 77 đạt gồm 2 bài mới, 21 bỏ qua, lỗi cũ update_dialog_and_toast_activation khi ghi tùy chọn vào Registry. Chạy lại với `-- --skip update_dialog_and_toast_activation` đạt 77 bài.
+- Thử trong bản sao tại target, mô phỏng phản hồi đầu tiên là 0.3.4 rồi trả dữ liệu phát hành thật của 0.3.5. Tài khoản thử không đăng ký được biểu tượng khay, nên bản sao bỏ bước đăng ký biểu tượng và gửi thông điệp nhấp trái cho cửa sổ thử. Đóng, mở từ khay, thấy hộp thoại 0.3.4 → 0.3.5. Bấm Để sau, đóng và mở lại, hộp thoại hiện ngay không truy vấn thêm. Chưa thử nhấp biểu tượng thật hoặc nhận thông báo Windows thật.
+- Bản portable 0.3.5 thử riêng trong dist/0.3.5-tray, không chứa mã mô phỏng. Dùng bản sao tools/package.ps1 -Offline -Draft, đối chiếu khớp 24/24 tệp ZIP và xem màn hình Cài đặt → Cập nhật với hồ sơ mẫu. Chưa cài đè hay phát hành bản sửa này.
+
 ## 31/12/2026 · Chuẩn bị phát hành v0.3.5
 
 - Người dùng đã thử bản sửa mở thư mục với Arke và xác nhận hoạt động. GitHub đang công bố v0.3.4, main ở 8439a52. Giữ mã đã thử, đồng bộ phiên bản 0.3.5 cho ứng dụng, tiện ích, tài liệu và GitHub Actions. Tag v0.3.5 sẽ kích hoạt kiểm thử Windows và kiểm tra SHA-256 trên GitHub trước khi công bố.

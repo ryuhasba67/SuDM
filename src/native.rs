@@ -455,7 +455,7 @@ impl ApplicationHandler for Host {
         }
         match shell::take_request() {
             Some(shell::Request::Open) => {
-                self.app.manager.lock().unwrap().remind_update();
+                self.app.manager.lock().unwrap().on_tray_open();
                 self.show();
             }
             Some(shell::Request::Exit) => self.exit(),

@@ -4,19 +4,19 @@ on:
   push:
     branches: [main]
     paths: [.github/workflows/release.yml]
-    tags: [v0.3.5]
+    tags: [v0.3.6]
 
-concurrency: sudm-v0.3.5
+concurrency: sudm-v0.3.6
 
 permissions:
   contents: write
 
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.head_commit.message, '[release v0.3.5]')
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.head_commit.message, '[release v0.3.6]')
     runs-on: windows-2022
     env:
-      RELEASE_TAG: v0.3.5
+      RELEASE_TAG: v0.3.6
     steps:
       - uses: actions/checkout@v4
         with:

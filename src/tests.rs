@@ -715,6 +715,28 @@ fn mock_update(m: &Shared) {
     m.remind_update();
 }
 #[test]
+fn tray_restore_reminds_while_downloading_and_respects_user_settings() {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    mock_update(&m);
+    let mut q = m.lock().unwrap();
+    q.updates.show_dialog = false;
+    q.on_tray_open();
+    assert!(q.updates.show_dialog);
+    assert_eq!(q.updates.progress, Some(0.45));
+    assert!(q.updates.request.is_none());
+
+    q.updates.show_dialog = false;
+    q.updates.hide_dialog = true;
+    q.on_tray_open();
+    assert!(!q.updates.show_dialog);
+    q.updates.hide_dialog = false;
+    q.settings.check_updates = false;
+    q.on_tray_open();
+    assert!(!q.updates.show_dialog);
+}
+
+#[test]
 fn update_dialog_and_toast_activation() -> Result<()> {
     let tmp = Sandbox::new();
     let m = tmp.queue();
@@ -766,7 +788,7 @@ fn update_dialog_and_toast_activation() -> Result<()> {
     };
     frame(vec![escape()]);
     assert!(!frame(vec![]).contains_key("45%"));
-    m.lock().unwrap().remind_update();
+    m.lock().unwrap().on_tray_open();
     frame(vec![]);
     let labels = frame(vec![]);
     let toggle = "Không hiển thị lại cho đến lần bật máy sau";
@@ -781,7 +803,7 @@ fn update_dialog_and_toast_activation() -> Result<()> {
     frame(vec![click(pos, false)]);
     assert!(shell::update_dialog_hidden());
     frame(vec![escape()]);
-    m.lock().unwrap().remind_update();
+    m.lock().unwrap().on_tray_open();
     assert!(!frame(vec![]).contains_key("45%"));
     notice::activate_update(&m);
     assert!(std::mem::take(&mut m.lock().unwrap().updates.focus));

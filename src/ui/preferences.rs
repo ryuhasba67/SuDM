@@ -259,7 +259,7 @@ impl Desktop {
                     });
                     heading(ui,"sliders-horizontal","Cập nhật tự động",c);
                     card(ui,c,|ui| {
-                        toggle(ui,&mut s.check_updates,"Thông báo khi có phiên bản mới","Kiểm tra khi mở SuDM và mỗi 6 giờ, kể cả lúc chạy ở khay.",c);
+                        toggle(ui,&mut s.check_updates,"Thông báo khi có phiên bản mới","Kiểm tra khi khởi động, khi mở từ khay và mỗi 6 giờ.",c);
                         ui.separator();
                         ui.add_enabled_ui(s.check_updates, |ui| {
                             toggle(ui,&mut s.auto_update,"Tự tải và cài khi thoát","SuDM kiểm tra SHA-256 trước khi cài. Thu xuống khay sẽ chưa cài.",c);

@@ -1139,6 +1139,16 @@ impl Manager {
             self.updates.show_dialog = true;
         }
     }
+    pub fn on_tray_open(&mut self) {
+        if self.closing || !self.settings.check_updates {
+            return;
+        }
+        if self.updates.available {
+            self.remind_update();
+        } else {
+            self.updates.refresh_on_restore(Instant::now());
+        }
+    }
     pub fn update_blocked(&self) -> bool {
         self.power.action.is_some()
             || !self.prompts.is_empty()

@@ -16,6 +16,7 @@ use std::{
 const REPO: &str = "ryuhasba67/SuDM";
 const ARCHIVE: &str = "SuDM-Windows-x64.zip";
 const PERIOD: Duration = Duration::from_secs(6 * 3600);
+const TRAY_INTERVAL: Duration = Duration::from_secs(60);
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const NOTES: &str = include_str!("../RELEASE.md");
 
@@ -36,6 +37,7 @@ pub struct Updates {
     staging: bool,
     pub request: Option<bool>,
     next: Option<Instant>,
+    last_tray_check: Option<Instant>,
     notified: String,
 }
 struct Installer {
@@ -44,6 +46,19 @@ struct Installer {
     since: Instant,
 }
 impl Updates {
+    pub fn refresh_on_restore(&mut self, now: Instant) {
+        if self.busy || self.ready() || self.request.is_some() {
+            return;
+        }
+        // Advance the automatic check without turning it into a manual install.
+        if self
+            .last_tray_check
+            .is_none_or(|last| now.duration_since(last) >= TRAY_INTERVAL)
+        {
+            self.next = Some(now);
+            self.last_tray_check = Some(now);
+        }
+    }
     pub fn ready(&self) -> bool {
         self.ready.is_some()
     }
@@ -172,6 +187,30 @@ fn gh(root: &Path) -> Result<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tray_restore_advances_the_six_hour_check() {
+        let now = Instant::now();
+        let mut u = Updates {
+            next: Some(now + PERIOD),
+            ..Default::default()
+        };
+        u.refresh_on_restore(now);
+        assert_eq!(u.next, Some(now));
+        assert!(u.request.is_none());
+        u.next = Some(now + PERIOD);
+        u.refresh_on_restore(now + Duration::from_secs(5));
+        assert_eq!(u.next, Some(now + PERIOD));
+        u.busy = true;
+        u.refresh_on_restore(now + TRAY_INTERVAL);
+        assert_eq!(u.next, Some(now + PERIOD));
+        u.busy = false;
+        u.request = Some(true);
+        u.refresh_on_restore(now + TRAY_INTERVAL);
+        assert_eq!(u.request, Some(true));
+        u.request = None;
+        u.refresh_on_restore(now + TRAY_INTERVAL);
+        assert_eq!(u.next, Some(now + TRAY_INTERVAL));
+    }
     #[test]
     fn only_new_stable_version_with_verified_asset() -> Result<()> {
         let mut data = serde_json::json!({"tag_name":"v999.10.0","draft":false,"prerelease":false,
