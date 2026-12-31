@@ -1,5 +1,17 @@
 # Tiến độ Su Download Manager
 
+## 31/12/2026 · Chuẩn bị phát hành v0.3.5
+
+- Người dùng đã thử bản sửa mở thư mục với Arke và xác nhận hoạt động. GitHub đang công bố v0.3.4, main ở 8439a52. Giữ mã đã thử, đồng bộ phiên bản 0.3.5 cho ứng dụng, tiện ích, tài liệu và GitHub Actions. Tag v0.3.5 sẽ kích hoạt kiểm thử Windows và kiểm tra SHA-256 trên GitHub trước khi công bố.
+- Đạt `cargo fmt --check`, `cargo build --release --locked --offline`, Deno `check --cached-only` và `run --cached-only --allow-read tools/check-ui.js`, 6 bài `media_fixture -- --ignored`. Với `cargo test --release --locked --offline`, 75 đạt, 21 bỏ qua, lỗi cũ ở update_dialog_and_toast_activation khi lưu vào Registry trong môi trường thử. Chạy lại với `-- --skip update_dialog_and_toast_activation` đạt 75 bài. CI giữ đầy đủ bộ kiểm thử.
+- Bản sao tools/package.ps1 -Offline -Draft với đầu ra dist/0.3.5 tạo ZIP 224.456.962 byte, SHA-256 cục bộ `acee5c0d7760d14d4a539912e4ac809c8fc16e5479bf3f752248054691cd75e5`. EXE và manifest cùng phiên bản, chạy thử hồ sơ mẫu, thu gọn và khôi phục thành công. Đạt packaged_update và 5 ca tools/test-update.ps1 -Draft trên bản sao cách ly. GitHub CLI báo 401 khi kiểm tra tài khoản. Cần xác nhận kết quả trên GitHub.
+
+## 31/12/2026 · Mở thư mục bằng trình quản lý tệp đã đăng ký
+
+- Trên main 0.3.4, bỏ hai lệnh gọi trực tiếp explorer.exe trong src/notice.rs. Danh sách, hộp thoại và thông báo hoàn tất dùng SHOpenFolderAndSelectItems để yêu cầu Windows chọn tệp. Nếu không chọn được hoặc tệp không còn, mở thư mục qua ShellExecuteW với thao tác mặc định. Các nút mở thư mục tải, extension và công cụ dùng cùng cơ chế. Không thay đổi đăng ký Windows.
+- Đạt `cargo fmt --check`, `cargo build --release --locked --offline`, Deno `check --cached-only` và `run --cached-only --allow-read tools/check-ui.js`. Với `cargo test --release --locked --offline`, 75 đạt, 21 bỏ qua, lỗi cũ ở update_dialog_and_toast_activation do lưu tùy chọn trong Registry. Chạy lại với `-- --skip update_dialog_and_toast_activation` đạt 75 bài. Bài mới dùng hàm giả lập để kiểm tra chọn tệp một lần, chọn thất bại, thiếu tệp, mở thư mục thường và thiếu thư mục.
+- Dùng bản sao trong bộ nhớ của tools/package.ps1 -Offline -Draft với đầu ra riêng dist/0.3.4-shell. Đối chiếu SHA-256 khớp 24/24 tệp trong ZIP. Chạy EXE với hồ sơ mẫu, kiểm tra cửa sổ chính, thu gọn và khôi phục. Khi bấm mở thư mục của tệp mẫu có dấu và dấu phẩy, tài khoản thử nghiệm bị Windows từ chối truy cập. Gọi trực tiếp API trên cùng tệp tạo được PIDL, SHOpenFolderAndSelectItems trả 0x80070005 và ShellExecuteW trả 5. Chưa xác nhận chọn tệp trong Arke hoặc bấm thông báo thật. Chưa cài đè hay phát hành.
+
 ## 31/12/2026 · Chuẩn bị phát hành v0.3.4
 
 - GitHub đã phát hành v0.3.3 từ 3eb517d với tùy chọn nhắc cập nhật khi mở từ khay. Đã đồng bộ main, giữ thay đổi này và tích hợp tính năng tải tệp cần đăng nhập từ bản thử bên dưới. Đồng bộ phiên bản 0.3.4 cho ứng dụng, tiện ích, tài liệu và GitHub Actions. Tag v0.3.4 sẽ chạy đầy đủ kiểm thử Windows và xác minh SHA-256 của ZIP trước khi công bố.

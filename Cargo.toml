@@ -1,6 +1,6 @@
 [package]
 name = "sudm"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2024"
 
 [dependencies]
@@ -27,7 +27,7 @@ sha2 = "0.10"
 
 winrt-toast-reborn = "0.3.8"
 winreg = "0.55"
-windows-sys = {version="0.61", features=["Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_System_LibraryLoader","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Ioctl","Win32_System_SystemInformation","Win32_System_Power","Win32_System_Shutdown","Win32_Security","Win32_System_Threading"]}
+windows-sys = {version="0.61", features=["Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_System_Com","Win32_System_LibraryLoader","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Ioctl","Win32_System_SystemInformation","Win32_System_Power","Win32_System_Shutdown","Win32_Security","Win32_System_Threading"]}
 
 [build-dependencies]
 embed-resource = "2.5"

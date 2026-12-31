@@ -1,24 +1,61 @@
 use crate::manager::{Job, Shared, Status};
 use anyhow::{Result, ensure};
-use std::{os::windows::ffi::OsStrExt, path::Path, process::Command};
+use std::{ffi::OsStr, os::windows::ffi::OsStrExt, path::Path, ptr::null};
+use windows_sys::Win32::{
+    Foundation::RPC_E_CHANGED_MODE,
+    System::Com::{CoInitialize, CoTaskMemFree, CoUninitialize},
+    UI::Shell::{ILCreateFromPathW, SHOpenFolderAndSelectItems, ShellExecuteW},
+};
 use winrt_toast_reborn::{Action, Toast, ToastManager};
 const ID: &str = "SuDM.SuDownloadManager";
 pub fn folder(path: &Path) -> Result<()> {
-    ensure!(path.is_dir(), "Thư mục không tồn tại.");
-    Command::new("explorer.exe").arg(path).spawn()?;
-    Ok(())
+    show_folder(path, None)
 }
+
+fn show_folder(dir: &Path, selection: Option<&Path>) -> Result<()> {
+    show_folder_with(dir, selection, select_file, launch)
+}
+
+fn show_folder_with(
+    dir: &Path,
+    selection: Option<&Path>,
+    select: impl FnOnce(&Path) -> bool,
+    open: impl FnOnce(&OsStr) -> Result<()>,
+) -> Result<()> {
+    ensure!(dir.is_dir(), "Thư mục không tồn tại.");
+    // Toast actions run on a fresh thread. The UI may already have initialized COM.
+    let init = unsafe { CoInitialize(null()) };
+    let selected = (init >= 0 || init == RPC_E_CHANGED_MODE)
+        && selection.is_some_and(|path| path.is_file() && select(path));
+    let result = if selected {
+        Ok(())
+    } else {
+        open(dir.as_os_str())
+    };
+    if init >= 0 {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+fn select_file(path: &Path) -> bool {
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // With zero child IDs the shell opens the parent and selects this one item.
+    unsafe {
+        let item = ILCreateFromPathW(name.as_ptr());
+        if item.is_null() {
+            return false;
+        }
+        let result = SHOpenFolderAndSelectItems(item, 0, null(), 0);
+        CoTaskMemFree(item.cast());
+        result >= 0
+    }
+}
+
 pub fn open(job: &Job, file: bool) -> Result<()> {
     let path = job.folder.join(&job.name);
     if !file {
-        if job.status == Status::Done && path.is_file() {
-            Command::new("explorer.exe")
-                .arg("/select,")
-                .arg(&path)
-                .spawn()?;
-            return Ok(());
-        }
-        return folder(&job.folder);
+        return show_folder(&job.folder, (job.status == Status::Done).then_some(&path));
     }
     ensure!(
         job.status == Status::Done && path.is_file(),
@@ -76,26 +113,23 @@ pub fn source(job: &Job) -> Result<()> {
         url.set_path("/");
         url.set_query(None);
     }
-    launch(std::ffi::OsStr::new(url.as_str()))
+    launch(OsStr::new(url.as_str()))
 }
-fn launch(path: &std::ffi::OsStr) -> Result<()> {
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn ShellExecuteW(
-            hwnd: isize,
-            op: *const u16,
-            path: *const u16,
-            args: *const u16,
-            dir: *const u16,
-            show: i32,
-        ) -> isize;
-    }
+fn launch(path: &OsStr) -> Result<()> {
     let name: Vec<u16> = path.encode_wide().chain([0]).collect();
-    let none = std::ptr::null();
-    let result = unsafe { ShellExecuteW(0, none, name.as_ptr(), none, none, 1) };
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null(),
+            name.as_ptr(),
+            null(),
+            null(),
+            1,
+        )
+    };
     ensure!(
-        result > 32,
-        "Windows không mở được tệp. Hãy kiểm tra ứng dụng mặc định."
+        result as isize > 32,
+        "Windows không mở được mục này. Hãy kiểm tra ứng dụng mặc định."
     );
     Ok(())
 }
@@ -208,4 +242,38 @@ pub fn start(m: Shared) -> std::sync::mpsc::Sender<Notice> {
         }
     });
     tx
+}
+
+#[test]
+fn reveal_download_or_open_only_its_folder() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("SuDM thử, {}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir)?;
+    let file = dir.join("Tệp tải, 01.exe");
+    std::fs::write(&file, [])?;
+    let mut opened = 0;
+    let mut open_dir = |path: &OsStr| {
+        opened += 1;
+        assert_eq!(path, dir.as_os_str());
+        Ok(())
+    };
+    show_folder_with(
+        &dir,
+        Some(&file),
+        |path| path == file,
+        |_| panic!("Mở hai lần"),
+    )?;
+    show_folder_with(&dir, Some(&file), |_| false, &mut open_dir)?;
+    std::fs::remove_file(&file)?;
+    for selection in [Some(file.as_path()), None] {
+        show_folder_with(
+            &dir,
+            selection,
+            |_| panic!("Không có tệp để chọn"),
+            &mut open_dir,
+        )?;
+    }
+    assert_eq!(opened, 3);
+    std::fs::remove_dir(&dir)?;
+    assert!(folder(&dir).is_err());
+    Ok(())
 }
