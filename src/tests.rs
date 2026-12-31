@@ -705,18 +705,28 @@ fn paired_status_tracks_extension_version() {
 fn mock_update(m: &Shared) {
     let mut m = m.lock().unwrap();
     let u = &mut m.updates;
-    u.changes = Some(("0.2.11".into(), "- Xác nhận nhiều tệp trong một cửa sổ.\n- Hiển thị tiến độ cập nhật và đồng bộ tiện ích trình duyệt.".into()));
+    u.changes = Some(("0.3.4".into(), "- Hiện hộp thoại cập nhật khi mở SuDM từ khay hệ thống.\n- Cho phép tạm ẩn hộp thoại đến lần bật máy sau.".into()));
     u.available = true;
-    u.show_dialog = true;
     u.size = 256 * 1024 * 1024;
     u.busy = true;
     u.status = "Đang tải · 128.0 / 256.0 MB".into();
     u.progress = Some(0.45);
+    m.remind_update();
 }
 #[test]
 fn update_dialog_and_toast_activation() -> Result<()> {
     let tmp = Sandbox::new();
     let m = tmp.queue();
+    {
+        let mut q = m.lock().unwrap();
+        q.remind_update();
+        assert!(!q.updates.show_dialog);
+        q.updates.available = true;
+        q.settings.check_updates = false;
+        q.remind_update();
+        assert!(!q.updates.show_dialog);
+        q.settings.check_updates = true;
+    }
     mock_update(&m);
     let ctx = egui::Context::default();
     let mut app = ui::Desktop::new(&ctx, m.clone(), true);
@@ -755,20 +765,35 @@ fn update_dialog_and_toast_activation() -> Result<()> {
     };
     frame(vec![escape()]);
     assert!(!frame(vec![]).contains_key("45%"));
-    notice::activate_update(&m);
-    assert!(std::mem::take(&mut m.lock().unwrap().updates.focus));
+    m.lock().unwrap().remind_update();
     frame(vec![]);
     let labels = frame(vec![]);
-    assert!(labels.contains_key("45%"));
-    let pos = labels["Cập nhật và mở lại"];
-    let click = |pressed| egui::Event::PointerButton {
+    let toggle = "Không hiển thị lại cho đến lần bật máy sau";
+    let click = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
         pressed,
         modifiers: egui::Modifiers::NONE,
     };
-    frame(vec![egui::Event::PointerMoved(pos), click(true)]);
-    frame(vec![click(false)]);
+    let pos = labels[toggle];
+    frame(vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+    frame(vec![click(pos, false)]);
+    assert!(shell::update_dialog_hidden());
+    frame(vec![escape()]);
+    m.lock().unwrap().remind_update();
+    assert!(!frame(vec![]).contains_key("45%"));
+    notice::activate_update(&m);
+    assert!(std::mem::take(&mut m.lock().unwrap().updates.focus));
+    frame(vec![]);
+    let labels = frame(vec![]);
+    assert!(labels.contains_key("45%"));
+    let pos = labels[toggle];
+    frame(vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+    frame(vec![click(pos, false)]);
+    assert!(!shell::update_dialog_hidden());
+    let pos = labels["Cập nhật và mở lại"];
+    frame(vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+    frame(vec![click(pos, false)]);
     {
         let mut q = m.lock().unwrap();
         assert!(q.updates.restart && !q.updates.can_restart(false));

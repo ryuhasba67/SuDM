@@ -1119,6 +1119,11 @@ impl Manager {
             .filter(|j| matches!(j.status, Running | Pausing))
             .count()
     }
+    pub fn remind_update(&mut self) {
+        if self.settings.check_updates && self.updates.available && !self.updates.hide_dialog {
+            self.updates.show_dialog = true;
+        }
+    }
     pub fn update_blocked(&self) -> bool {
         self.power.action.is_some()
             || !self.prompts.is_empty()

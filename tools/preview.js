@@ -20,7 +20,7 @@ const page = `<!doctype html>
 <html lang="vi">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SuDM · 0.3.2</title>
+<title>SuDM · 0.3.3</title>
 <style>
 body{margin:3vh auto;padding:0 2vw;max-width:1160px;color:#eee;background:#090909;font:16px "Segoe UI",sans-serif}
 h1{font-size:22px} b{color:#e6b97a} p{color:#bcbcbc}
@@ -29,7 +29,7 @@ a{background:#202020;color:inherit;text-decoration:none;padding:9px 16px;border-
 a:hover,a[aria-current=true]{background:#e6b97a;color:#121212}
 img{border-radius:12px;outline:1px solid #353535;max-width:100%;width:auto;height:auto}
 </style>
-<h1><b>SuDM</b> · Su Download Manager 0.3.2</h1>
+<h1><b>SuDM</b> · Su Download Manager 0.3.3</h1>
 <p>Ảnh chụp cửa sổ SuDM với dữ liệu mẫu và một lượt tải HTTPS thật trong thư mục thử nghiệm. Mở SuDM.exe để tải tệp.</p>
 <nav>${
   screens.map(([key, label]) => `<a href="#${key}">${label}</a>`).join("")

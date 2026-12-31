@@ -147,6 +147,7 @@ fn start() -> Result<()> {
         let _ = fs::remove_file(failure);
     }
     m.lock().unwrap().settings.startup = shell::starts_with_windows();
+    m.lock().unwrap().updates.hide_dialog = shell::update_dialog_hidden();
     let online = bridge(m.clone());
     manager::schedule(m.clone());
     native::run(m.clone(), online)?;

@@ -86,7 +86,7 @@ fn editor(ui: &mut Ui, cat: &mut Category, path: &mut String, c: Palette) {
     });
 }
 impl Desktop {
-    fn update_dialog(&self, ui: &mut Ui, c: Palette) -> bool {
+    fn update_dialog(&mut self, ui: &mut Ui, c: Palette) -> bool {
         let mut m = self.manager.lock().unwrap();
         let blocked = m.update_blocked();
         let u = &mut m.updates;
@@ -147,6 +147,21 @@ impl Desktop {
             },
             c,
         );
+        ui.horizontal(|ui| {
+            let inactive = &mut ui.visuals_mut().widgets.inactive;
+            inactive.bg_stroke = Stroke::new(1_f32, c.sub);
+            inactive.corner_radius = 3.into();
+            let mut hidden = u.hide_dialog;
+            if ui
+                .checkbox(&mut hidden, "Không hiển thị lại cho đến lần bật máy sau")
+                .changed()
+            {
+                match crate::shell::set_update_dialog_hidden(hidden) {
+                    Ok(()) => u.hide_dialog = hidden,
+                    Err(e) => self.message = format!("Không lưu được tùy chọn nhắc cập nhật · {e}"),
+                }
+            }
+        });
         ui.add_space(9.);
         let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
         let later = if u.busy || u.ready() {

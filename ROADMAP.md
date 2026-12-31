@@ -1,6 +1,6 @@
 # Lộ trình Su Download Manager (SuDM)
 
-Chốt ngày 29/12/2026, lấy mã nguồn 0.2.14 làm mốc. Đến 30/12/2026 đã phát hành 0.3.1 và chuẩn bị 0.3.2 trên Windows x64. Các mục chưa đánh dấu cần thử thêm trên máy thật.
+Chốt ngày 29/12/2026, lấy mã nguồn 0.2.14 làm mốc. Đến 31/12/2026 đã phát hành 0.3.2 và chuẩn bị 0.3.3 trên Windows x64. Các mục chưa đánh dấu cần thử thêm trên máy thật.
 
 Sau mỗi phiên làm việc, cập nhật trạng thái của mốc đang làm và đánh dấu các mục đã kiểm tra đạt. Ghi ngày, thay đổi thực tế, kết quả kiểm thử và phần còn lại vào [nhật ký tiến độ](PROGRESS.md). Ghi riêng việc phát hành khi đã xác nhận.
 
@@ -60,6 +60,11 @@ Người dùng dự kiến cài bản mới nhất rồi mới phản hồi. M�
 - [x] Đổi tên từng tệp, giữ đuôi tệp khi tên dài, căn giữa nút mở rộng và bỏ vùng kéo thả.
 - [x] Cập nhật ô chọn ở popup và menu nổi. Kiểm tra trạng thái chọn một phần và chọn tất cả bằng DOM mô phỏng.
 - [ ] Xác nhận giao diện và ghép nối tiện ích trên Chrome và Edge.
+
+## 0.3.3 · Nhắc cập nhật khi mở từ khay
+
+- [x] Mở lại hộp thoại khi có bản mới, tạm ẩn theo phiên đăng nhập Windows và cho phép mở thủ công.
+- [ ] Thử đăng xuất và khởi động lại trên máy Windows thật.
 
 ## Quyết định về phạm vi
 

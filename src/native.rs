@@ -280,6 +280,7 @@ impl Host {
                 }
             }
         }
+        self.app.on_hide_to_tray();
         state.win.set_visible(false);
     }
     fn exit(&mut self) {
@@ -453,7 +454,10 @@ impl ApplicationHandler for Host {
             }
         }
         match shell::take_request() {
-            Some(shell::Request::Open) => self.show(),
+            Some(shell::Request::Open) => {
+                self.app.manager.lock().unwrap().remind_update();
+                self.show();
+            }
             Some(shell::Request::Exit) => self.exit(),
             Some(shell::Request::RestartExplorer) => {
                 self.tray = None;

@@ -18,10 +18,36 @@ use winit::{
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::Window,
 };
-use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+use winreg::{
+    RegKey,
+    enums::{HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_VOLATILE},
+};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const ENTRY: &str = "SuDM";
+const SESSION: &str = if cfg!(test) {
+    r"Software\SuDM\TestSession"
+} else {
+    r"Software\SuDM\Session"
+};
+
+pub fn update_dialog_hidden() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(SESSION)
+        .and_then(|k| k.get_value::<u32, _>("HideUpdateDialog"))
+        .is_ok_and(|value| value == 1)
+}
+
+pub fn set_update_dialog_hidden(hidden: bool) -> Result<()> {
+    // Windows discards the volatile key when the user's registry hive unloads.
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey_with_options_flags(
+        SESSION,
+        REG_OPTION_VOLATILE,
+        KEY_SET_VALUE,
+    )?;
+    key.set_value("HideUpdateDialog", &u32::from(hidden))?;
+    Ok(())
+}
 
 #[cfg(test)]
 pub fn finish(_: crate::manager::Finish) -> Result<()> {

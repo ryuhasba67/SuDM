@@ -1,5 +1,11 @@
 # Tiến độ Su Download Manager
 
+## 31/12/2026 · Chuẩn bị phát hành v0.3.3
+
+- Dựa trên v0.3.2 tại 3a8a874. Khi đã có bản mới và bật thông báo cập nhật, nhấp biểu tượng khay hoặc chọn **Mở SuDM** để xem lại hộp thoại. Chọn **Không hiển thị lại cho đến lần bật máy sau** để tạm ẩn đến khi đăng xuất hoặc khởi động lại Windows. Vẫn có thể mở thủ công. Không thay đổi lịch kiểm tra, tự tải hoặc cài khi thoát.
+- Đã thử trên Wine và Xvfb với dữ liệu mẫu, kiểm tra giá trị ẩn sau khi thoát SuDM và sau khi kết thúc phiên Wine. Đạt `cargo fmt --check`, `git diff --check`, `cargo build --release --locked --offline` cho Windows x64, kiểm tra JavaScript và manifest 0.3.3, chạy `tools/check-ui.js` bằng Node và LinkeDOM. Đã xem hộp thoại bằng `native_update_dialog`.
+- `cargo test --release --offline --locked -- --test-threads=1` trên Wine có 71 đạt và 21 bỏ qua. Ca `resume_out_of_order_after_incomplete_checkpoint` vẫn lỗi trên Wine. Xác nhận `src/direct.rs` và `src/direct/` giống v0.3.2. Tách thử nghiệm tải tiếp sang nhánh riêng. Quy trình GitHub Actions kiểm thử trên Windows, đóng gói và đối chiếu SHA-256 trước khi công bố.
+
 ## 30/12/2026 · Chuẩn bị phát hành v0.3.2
 
 - Xác nhận GitHub đang phân phối v0.3.1 và main ở 6f87a28. Đồng bộ phiên bản trong Cargo, tài nguyên Windows, manifest, ghi chú phát hành và workflow cho tag v0.3.2.

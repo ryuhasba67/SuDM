@@ -26,6 +26,7 @@ pub struct Updates {
     pub busy: bool,
     pub available: bool,
     pub show_dialog: bool,
+    pub hide_dialog: bool,
     pub focus: bool,
     pub progress: Option<f32>,
     pub size: u64,
@@ -501,7 +502,7 @@ fn check(
         m.updates.status = format!("Có SuDM v{version} · {:.1} MB", size as f64 / 1048576.);
         if notify {
             m.updates.notified = version.clone();
-            m.updates.show_dialog = true;
+            m.remind_update();
         }
         m.updates.staging = download;
         m.updates.progress = download.then_some(0.);

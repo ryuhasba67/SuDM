@@ -502,6 +502,13 @@ impl Desktop {
             trace: [0; 60],
         }
     }
+    pub fn on_hide_to_tray(&mut self) {
+        let m = self.manager.lock().unwrap();
+        if matches!(self.modal, Some(Dialog::Update)) && m.updates.hide_dialog && !m.updates.restart
+        {
+            self.modal = None;
+        }
+    }
     pub fn close(&mut self) {
         self.exiting = true;
         self.modal = None;
