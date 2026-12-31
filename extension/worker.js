@@ -171,13 +171,127 @@ function automatic(entry, prefs) {
   if (matches(prefs.forceTypes)) return true;
   return !(entry.size > 0 && entry.size < prefs.minMB * 1048576);
 }
+// This path is reachable only from Chrome's actual download event. The desktop
+// can acknowledge the file, but cannot supply another URL or request headers.
+async function browserFile(url, probe, signal) {
+  const response = await fetch(url, {
+    credentials: "include", redirect: "error", cache: "no-store", signal,
+    headers: probe ? { Range: "bytes=0-1" } : {},
+  });
+  const type = response.headers.get("content-type") || "";
+  const range = response.headers.get("content-range")?.match(/^bytes 0-1\/(\d+)$/);
+  const size = Number(response.status === 200 ? response.headers.get("content-length") :
+    probe && response.status === 206 && range ? range[1] : 0);
+  const encoding = response.headers.get("content-encoding");
+  const valid = response.body && !response.redirected && !/html|mpegurl|dash\+xml|json/i.test(type)
+    && (!encoding || encoding === "identity") && Number.isSafeInteger(size) && size > 0;
+  if (probe || !valid) await response.body?.cancel();
+  return valid ? { size, body: response.body } : null;
+}
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function relayFile(url, size, token, session) {
+  const headers = { "X-SuDM-Token": token, "X-SuDM-Session": session };
+  const local = (action, body) => fetch(base + "/browser/" + action, {
+    method: "POST", headers, body, redirect: "error", credentials: "omit", cache: "no-store",
+    signal: AbortSignal.timeout(5000),
+  });
+  const origin = new URL(url).origin;
+  const check = async () => {
+    const prefs = await chrome.storage.local.get(["token", "sessionOrigins", "excludedSites"]);
+    if (prefs.token !== token || !prefs.sessionOrigins?.includes(origin)
+      || prefs.excludedSites?.includes(siteHost(url))) throw Error();
+  };
+  // Recheck the pairing and per-site opt-in while waiting for a queue slot.
+  // A resumed job gets a fresh attempt ID and restarts at byte zero.
+  let idle = 0;
+  for (;;) {
+    await check();
+    const status = await local("poll");
+    if (status.status === 200) {
+      const attempt = await status.text();
+      if (attempt !== headers["X-SuDM-Attempt"]) {
+        headers["X-SuDM-Attempt"] = attempt;
+        await uploadFile(url, size, local, headers, check);
+        idle = 0;
+      }
+    } else if (status.status !== 202) return;
+    await delay(++idle < 20 ? 750 : 5000);
+  }
+}
+async function uploadFile(url, size, local, headers, check) {
+  const abort = new AbortController();
+  let offset = 0;
+  let timer;
+  const timeout = () => setTimeout(() => abort.abort(), 25000);
+  try {
+    let checked = Date.now();
+    timer = timeout();
+    const file = await browserFile(url, false, abort.signal);
+    clearTimeout(timer);
+    if (file?.size !== size) throw Error();
+    const sendChunk = async (action, bytes) => {
+      headers["X-SuDM-Offset"] = String(offset);
+      for (;;) {
+        if (Date.now() - checked > 10000) {
+          await check();
+          checked = Date.now();
+        }
+        const result = await local(action, bytes);
+        if (result.status === 200) return;
+        if (result.status !== 429) throw Error();
+        await delay(100);
+      }
+    };
+    const reader = file.body.getReader();
+    for (;;) {
+      timer = timeout();
+      const { done, value } = await reader.read();
+      clearTimeout(timer);
+      if (done) break;
+      if (offset + value.length > size) throw Error();
+      for (let i = 0; i < value.length; i += 524288) {
+        const bytes = value.subarray(i, i + 524288);
+        await sendChunk("data", bytes);
+        offset += bytes.length;
+      }
+    }
+    if (offset !== size) throw Error();
+    await sendChunk("end");
+  } catch {
+    headers["X-SuDM-Offset"] = String(offset);
+    await local("fail").catch(() => {});
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+}
+async function sessionDownload(entry, download, token) {
+  const url = webUrl(entry.url);
+  if (entry.mode !== "direct" || url.protocol !== "https:" || url.search ||
+    webUrl(download.url)?.origin !== url.origin) return false;
+  const signal = AbortSignal.timeout(4500);
+  const probe = await browserFile(url.href, true, signal);
+  if (!probe || (download.totalBytes > 0 && probe.size !== download.totalBytes)) return false;
+  const response = await fetch(base + "/browser/prompt", {
+    method: "POST", redirect: "error", credentials: "omit", cache: "no-store", signal,
+    headers: { "X-SuDM-Token": token, "X-SuDM-Version": chrome.runtime.getManifest().version,
+      "Content-Type": "application/json" },
+    body: JSON.stringify({ url: url.href, source_page: sourcePage(download.referrer),
+      mode: "direct", filename: entry.filename || entry.name, mime: entry.mime, size: probe.size }),
+  });
+  if (response.status !== 202) return false;
+  const session = await response.text();
+  if (!/^[a-f0-9]{32}$/.test(session)) return false;
+  relayFile(url.href, probe.size, token, session).catch(() => {});
+  return true;
+}
 async function takeOver(download) {
   const url = webUrl(download.finalUrl || download.url)?.href;
   if (
     !url || download.incognito || download.byExtensionId || download.paused ||
     download.state !== "in_progress" || (download.danger && download.danger !== "safe")
   ) return;
-  const prefs = await chrome.storage.local.get(["token", "intercept", "minMB", "skipTypes", "forceTypes", "excludedSites"]);
+  const prefs = await chrome.storage.local.get(["token", "intercept", "minMB", "skipTypes", "forceTypes", "excludedSites", "sessionOrigins"]);
   const { token, intercept, excludedSites } = prefs;
   for (const key of [download.url, download.finalUrl].map(linkKey)) {
     const expires = bypass.get(key);
@@ -212,6 +326,9 @@ async function takeOver(download) {
     }
   }
   if (!automatic(entry, prefs)) return;
+  if (prefs.sessionOrigins?.includes(new URL(url).origin)) return sessionDownload(entry, download, token);
+  if (prefs.sessionOrigins?.includes(webUrl(download.referrer)?.origin) ||
+    prefs.sessionOrigins?.includes(webUrl(download.url)?.origin)) return false;
   return (await send(entry, token, undefined, false, download.referrer)).ok;
 }
 // Hold filename selection while the local app acknowledges the pre-filled dialog.

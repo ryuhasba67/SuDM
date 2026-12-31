@@ -3,6 +3,7 @@ use crate::manager::{clean_name, is_media, parse_url};
 use std::path::PathBuf;
 use uuid::Uuid;
 struct Sandbox(PathBuf);
+mod browser_session;
 mod conversion;
 mod timing;
 
@@ -951,6 +952,12 @@ fn native_browser_dialog() -> Result<()> {
     let m = tmp.queue();
     let mut q = m.lock().unwrap();
     q.settings.folder = PathBuf::from(r"D:\Downloads");
+    if std::env::var_os("SUDM_PREVIEW_SESSION").is_some() {
+        drop(q);
+        let body = r#"{"url":"https://example.org/archive.zip","mode":"direct","size":44469646}"#;
+        assert_eq!(browser::prompt(&m, body).0, 202);
+        return native::run(m, true);
+    }
     let mut demo = input("https://cdn.example.org/42");
     demo.filename = "Khám phá Đà Nẵng · 4K.mkv".into();
     demo.size = 845_509_827;
@@ -1294,6 +1301,17 @@ fn browser_prompt_uses_real_name_before_queueing() -> Result<()> {
     assert!(has(&out, "Tên giữ lại.png") && !has(&out, "remove.png"));
     click(&mut frame, &out, "Bắt đầu tải");
     assert_eq!(m.lock().unwrap().jobs[0].name, "Tên giữ lại.png");
+    let body = r#"{"url":"https://example.org/archive.zip","mode":"direct","size":44469646}"#;
+    assert_eq!(browser::prompt(&m, body).0, 202);
+    frame(vec![]);
+    let out = frame(vec![]);
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Text(t) if t.galley.text().contains("Giữ trình duyệt mở"))));
+    click(&mut frame, &out, "Bắt đầu tải");
+    let q = m.lock().unwrap();
+    assert!(q.jobs[0].browser.is_some());
+    assert!(!q.jobs[0].media);
+    assert_eq!(q.jobs[0].total, 44469646);
     Ok(())
 }
 #[test]

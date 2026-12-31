@@ -158,7 +158,7 @@ fn probe_size(h: &HeaderMap) -> Option<u64> {
 pub struct MediaPage;
 impl std::fmt::Display for MediaPage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Máy chủ trả về trang web hoặc danh sách phát thay vì tệp. Nếu cần đăng nhập, hãy tải bằng trình duyệt.")
+        f.write_str("Máy chủ trả về trang web hoặc danh sách phát. Nếu cần đăng nhập, bật “Tải tệp cần đăng nhập” trong tiện ích rồi bấm tải lại trên trang.")
     }
 }
 impl std::error::Error for MediaPage {}
@@ -228,7 +228,7 @@ impl Plan {
         )
     }
 }
-fn copy_body(
+pub(crate) fn copy_body(
     body: impl Read,
     mut out: File,
     limit: Option<u64>,
@@ -371,6 +371,12 @@ fn download_ranges(
     ranges.finish()
 }
 pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> {
+    if let Some(session) = &j.browser
+        && j.replacement.is_none()
+        && j.url == session.url
+    {
+        return crate::browser::download(m, j, session);
+    }
     let mut builder = Client::builder();
     if j.ipv4 {
         builder = builder.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));

@@ -67,6 +67,14 @@ expect(popup.getElementById("mismatch").hidden, "Hide mismatch after extension u
 expect(popup.getElementById("entries").textContent.includes("a.mp4"), "Popup list");
 expect(manifest.permissions.includes("downloads"), "Missing browser download permission");
 expect(popup.getElementById("intercept").checked, "Intercept by default");
+const sessionSwitch = popup.getElementById("session");
+expect(!popup.getElementById("sessionRow").hidden && !sessionSwitch.checked, "Authenticated downloads require opt-in");
+sessionSwitch.checked = true;
+await sessionSwitch.onchange();
+expect(local.sessionOrigins.join() === "https://example.org", "Scope to the selected HTTPS origin");
+sessionSwitch.checked = false;
+await sessionSwitch.onchange();
+expect(!local.sessionOrigins.length, "Clear site opt-in");
 expect(scan.mediaSize(1) === "1 B" && scan.mediaSize(1536) === "1.5 KB" &&
   scan.mediaSize(2147483648) === "2.0 GB", "Consistent file sizes");
 const paired = chrome.runtime.sendMessage;
@@ -141,8 +149,9 @@ const api = {
     },
   },
 };
-let status = 202, body;
+let status = 202, body, sessionFetch;
 const bridge = async (url, opts) => {
+  if (sessionFetch) return sessionFetch(url, opts);
   expect(opts.headers["X-SuDM-Version"] === manifest.version, "Extension version sent with request");
   actions.push(url.split("/").pop());
   body = JSON.parse(opts.body);
@@ -252,6 +261,69 @@ prefs.intercept = true;
 expect(await take({ ...download, url: "blob:test" }) === "suggest", "Blob fallback");
 expect(await take({ ...download, incognito: true }) === "suggest", "Private window");
 expect(await take({ ...download, byExtensionId: "other" }) === "suggest", "Other extension");
+// Drive a protected download through the real filename handler. No cookies
+// or bridge secrets may be copied into the other side of the transfer.
+async function checkSessionDownloads() {
+  prefs.sessionOrigins = ["https://example.org"];
+  const protectedFile = { ...download, url: "https://example.org/package.zip",
+    referrer: "https://example.org/vi/?q=test", filename: "package.zip", mime: "application/zip", totalBytes: 6 };
+  const sessionId = "a".repeat(32);
+  let scenario, events, chunks, valid;
+  sessionFetch = async (url, opts) => {
+    valid &&= opts.redirect === "error";
+    if (url === protectedFile.url) {
+      const probe = !!opts.headers.Range;
+      events.push(probe ? "probe" : "file");
+      valid &&= opts.credentials === "include" && !JSON.stringify(opts).includes(prefs.token) &&
+        !Object.keys(opts.headers).some((h) => /cookie|sudm/i.test(h));
+      if (scenario === "redirect") throw Error("login redirect");
+      if (scenario === "html" || (!probe && scenario === "expired")) {
+        return new Response("signin", { headers: { "Content-Type": "text/html", "Content-Length": "6" } });
+      }
+      if (probe) return new Response("ab", { status: 206, headers: {
+        "Content-Range": "bytes 0-1/" + (scenario === "mismatch" ? 7 : 6), "Content-Type": "application/zip",
+      } });
+      return new Response(scenario === "short" ? "abc" : "abcdef", { headers: { "Content-Length": "6" } });
+    }
+    valid &&= url.startsWith("http://127.0.0.1:47821/browser/") && opts.credentials === "omit"
+      && opts.headers["X-SuDM-Token"] === prefs.token;
+    const action = url.split("/").pop();
+    events.push(action);
+    if (action === "prompt") {
+      const input = JSON.parse(opts.body);
+      valid &&= input.size === 6 && input.mode === "direct" && input.source_page === "https://example.org/vi/"
+        && input.url === protectedFile.url && !/cookie|test-only/i.test(opts.body);
+      return new Response(sessionId, { status: scenario === "old" ? 400 : 202 });
+    }
+    valid &&= opts.headers["X-SuDM-Session"] === sessionId;
+    if (action === "poll") return new Response("b".repeat(32), { status: scenario === "cancel" ? 410 : 200 });
+    valid &&= opts.headers["X-SuDM-Attempt"] === "b".repeat(32) && Number(opts.headers["X-SuDM-Offset"]) === chunks.length;
+    if (action === "data") chunks += new TextDecoder().decode(opts.body);
+    return new Response("");
+  };
+  for (const [name, order, accepted] of [
+    ["redirect", "probe", false], ["html", "probe", false], ["mismatch", "probe", false],
+    ["old", "probe,prompt", false], ["cancel", "probe,prompt,poll", true],
+    ["expired", "probe,prompt,poll,file,fail", true], ["short", "probe,prompt,poll,file,data,fail", true],
+    ["ok", "probe,prompt,poll,file,data,end", true],
+  ]) {
+    scenario = name;
+    events = [];
+    chunks = "";
+    valid = true;
+    const result = await take(protectedFile);
+    expect(result === (accepted ? "suggest,cancel-42,erase-42-interrupted" : "suggest"), "Browser fallback " + name);
+    expect(valid && events.join() === order, "Session isolation " + name + " " + events.join());
+    if (name === "ok") expect(chunks === "abcdef", "Authenticated bytes preserved");
+  }
+  events = [];
+  for (const extra of [{incognito:true}, {url:protectedFile.url + "?id=1"}, {finalUrl:"https://cdn.example.org/a.zip"}]) {
+    expect(await take({...protectedFile, ...extra}) === "suggest" && !events.length, "No cross-site or private relay");
+  }
+  sessionFetch = undefined;
+  delete prefs.sessionOrigins;
+}
+await checkSessionDownloads();
 prefs.token = "";
 expect(await take() === "suggest", "Unpaired");
 

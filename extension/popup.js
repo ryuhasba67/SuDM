@@ -230,9 +230,12 @@ async function scan() {
   const host = siteHost(tab?.url);
   $("host").textContent = host;
   $("siteRow").hidden = !host;
-  const { excludedSites = [] } = await chrome.storage.local.get("excludedSites");
+  const { excludedSites = [], sessionOrigins = [] } = await chrome.storage.local.get(["excludedSites", "sessionOrigins"]);
   if (id !== scanId) return;
   $("site").checked = !excludedSites.includes(host);
+  const origin = webUrl(tab?.url);
+  $("sessionRow").hidden = origin?.protocol !== "https:" || tab?.incognito || !$("site").checked;
+  $("session").checked = sessionOrigins.includes(origin?.origin);
   $("media").hidden = !$("settings").hidden || !$("site").checked;
   $("page").disabled = pageSent || !host;
   if (!$("site").checked || !host) {
@@ -320,6 +323,17 @@ $("filters").onsubmit = async (e) => {
 for (const id of ["overlay", "intercept"]) {
   $(id).onchange = () => chrome.storage.local.set({ [id]: $(id).checked });
 }
+$("session").onchange = async () => {
+  const url = webUrl(tab?.url);
+  if (url?.protocol !== "https:" || tab.incognito) return;
+  const enabled = $("session").checked;
+  const { sessionOrigins = [] } = await chrome.storage.local.get("sessionOrigins");
+  const origins = new Set(sessionOrigins);
+  if (enabled) origins.add(url.origin);
+  else origins.delete(url.origin);
+  await chrome.storage.local.set({ sessionOrigins: [...origins] });
+  note({ ok: true, message: enabled ? "Bấm tải tệp trên trang rồi xác nhận trong SuDM." : "Đã tắt tải tệp cần đăng nhập trên trang này." });
+};
 $("site").onchange = async () => {
   const host = siteHost(tab?.url);
   if (!host) return;

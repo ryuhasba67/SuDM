@@ -1,4 +1,5 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+mod browser;
 mod convert;
 mod direct;
 mod manager;
@@ -34,7 +35,8 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
         return (403, "Mã ghép nối không đúng".into());
     }
     let status = req.method() == &Method::Get && req.url() == "/status";
-    if status || req.url() == "/prompt" {
+    let session = req.url() == "/browser/prompt";
+    if status || req.url() == "/prompt" || session {
         let version = get("X-SuDM-Version");
         let version = semver::Version::parse(version)
             .ok()
@@ -52,10 +54,16 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
     if status {
         return (200, format!("SuDM {}", update::VERSION));
     }
+    if req.method() == &Method::Post && req.url().starts_with("/browser/") && !session {
+        return browser::receive(req, m);
+    }
     let prompt = req.url() == "/prompt";
     let limit = if prompt { 128 * 20000 } else { 20000 };
     if req.method() != &Method::Post
-        || !matches!(req.url(), "/add" | "/prompt" | "/formats")
+        || !matches!(
+            req.url(),
+            "/add" | "/prompt" | "/formats" | "/browser/prompt"
+        )
         || req.body_length().is_none_or(|s| s > limit)
     {
         return (400, "Yêu cầu không hợp lệ".into());
@@ -82,6 +90,9 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
                 "Chưa dò được chất lượng. Bạn vẫn có thể dùng nút tải thường.".into(),
             ),
         };
+    }
+    if session {
+        return browser::prompt(m, &body);
     }
     if prompt {
         let items = if body.trim_start().starts_with('[') {

@@ -328,6 +328,9 @@ impl Desktop {
         };
         let tip = match self.mode {
             _ if batch => "Tệp đã đúng định dạng sẽ được giữ nguyên.".into(),
+            _ if inputs[0].browser.is_some() && !self.preview.info.media => {
+                "Giữ trình duyệt mở · 1 luồng · Tải lại từ đầu khi tiếp tục.".into()
+            }
             _ if inputs[0].convert != crate::convert::Target::Keep => {
                 "SuDM sẽ đổi định dạng sau khi tải xong và chỉ lưu tệp kết quả.".into()
             }

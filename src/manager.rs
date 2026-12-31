@@ -77,6 +77,8 @@ struct Page {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
+    #[serde(skip)]
+    pub browser: Option<Arc<crate::browser::Session>>,
     #[serde(default)]
     pub convert: Target,
     #[serde(default)]
@@ -323,6 +325,8 @@ impl Settings {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Manager {
+    #[serde(skip)]
+    pub sessions: std::collections::HashMap<String, std::sync::Weak<crate::browser::Session>>,
     #[serde(default)]
     pub recent_folders: Vec<PathBuf>,
     #[serde(skip)]
@@ -361,6 +365,8 @@ pub struct Manager {
 }
 #[derive(Deserialize, Clone, Default)]
 pub struct Input {
+    #[serde(skip)]
+    pub browser: Option<Arc<crate::browser::Session>>,
     #[serde(skip)]
     pub convert: Target,
     #[serde(skip)]
@@ -739,6 +745,9 @@ impl Manager {
         ensure!(old.status == Running, "Lượt tải đã dừng");
         let live = &mut self.jobs[i];
         live.url.clone_from(&changed.url);
+        if live.browser.as_ref().is_some_and(|s| s.url != live.url) {
+            live.browser = None;
+        }
         live.folder.clone_from(&changed.folder);
         live.route.clone_from(&changed.route);
         live.scratch.clone_from(&changed.scratch);
@@ -770,6 +779,7 @@ impl Manager {
                 .context("Không tìm thấy thư mục tải xuống")?;
             Self {
                 recent_folders: vec![],
+                sessions: Default::default(),
                 power: Default::default(),
                 global: Default::default(),
                 streams: Default::default(),
@@ -1052,6 +1062,7 @@ impl Manager {
         self.jobs.insert(
             0,
             Job {
+                browser: input.browser.clone().filter(|s| !media && s.url == url),
                 global: self.global.clone(),
                 local,
                 limit_kib: input.limit_kib,
@@ -1092,7 +1103,11 @@ impl Manager {
                 completed_at: None,
                 elapsed_ms: None,
                 started: None,
-                total: if media { input.size } else { 0 },
+                total: if media || input.browser.is_some() {
+                    input.size
+                } else {
+                    0
+                },
                 bytes: 0,
                 lanes: 0,
                 lane_limit: Some(input.lane_limit.unwrap_or(s.lanes).clamp(1, 16)),
@@ -1135,6 +1150,7 @@ impl Manager {
             self.cancel_power();
         }
         if action == "rotate" {
+            self.sessions.clear();
             self.extension_version = None;
             self.token = Uuid::new_v4().simple().to_string()
         }
@@ -1230,6 +1246,7 @@ pub fn schedule(shared: Shared) {
                         job.reset_speed();
                         match result {
                             Ok((name, len, folder, category)) => {
+                                job.browser = None;
                                 job.folder = folder;
                                 job.category = category;
                                 job.scratch = None;

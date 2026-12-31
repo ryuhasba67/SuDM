@@ -66,7 +66,9 @@ impl Preview {
             if !media && input.size > 0 {
                 self.info.size = Some(input.size)
             }
-            if media || self.info.size.is_none() || input.filename.is_empty() {
+            if !media && input.browser.is_some() {
+                self.info.resumable = Some(false);
+            } else if media || self.info.size.is_none() || input.filename.is_empty() {
                 self.due = Some(Instant::now() + Duration::from_millis(400));
             }
         }
