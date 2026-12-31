@@ -347,6 +347,7 @@ fn resume_out_of_order_after_incomplete_checkpoint() -> Result<()> {
     )?;
     let plan = out.plan.clone();
     let data = fs::read(out.finish()?)?;
+    assert!(!work.0.join("payload.ref").exists());
     for i in 0..4 {
         let (a, b) = plan.bounds(i);
         assert!(
@@ -366,6 +367,8 @@ fn reject_stale_range_state() -> Result<()> {
         "short",
         "bad-count",
         "replaced",
+        "same-size",
+        "unrelated-pin",
         "broken",
     ] {
         let work = Work::new();
@@ -380,11 +383,22 @@ fn reject_stale_range_state() -> Result<()> {
         let state = work.0.join("ranges.json");
         match case {
             "short" => fs::write(path, b"x")?,
+            "same-size" => {
+                fs::remove_file(&path)?;
+                fs::write(path, b"replaced")?;
+            }
             "broken" => fs::write(state, b"{")?,
-            "bad-count" | "replaced" => {
+            "bad-count" | "replaced" | "unrelated-pin" => {
                 let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&state)?)?;
                 if case == "bad-count" {
                     saved["lengths"][0] = 9.into();
+                } else if case == "unrelated-pin" {
+                    let pin = work.0.join("payload.ref");
+                    if pin.try_exists()? {
+                        fs::remove_file(&pin)?;
+                    }
+                    fs::write(pin, b"keep")?;
+                    saved["created"] = 1.into();
                 } else {
                     saved["identity"] = serde_json::json!([42, 42]);
                 }
@@ -394,6 +408,9 @@ fn reject_stale_range_state() -> Result<()> {
         }
         let out = open(if case == "changed" { "other" } else { tag })?;
         assert_eq!(out.snapshot(), [0], "{case}");
+        if case == "unrelated-pin" {
+            assert_eq!(fs::read(work.0.join("payload.ref"))?, b"keep");
+        }
         assert!(out.finish().is_err());
     }
     Ok(())

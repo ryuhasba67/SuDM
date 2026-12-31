@@ -12,7 +12,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+};
 use windows_sys::Win32::System::{
     IO::DeviceIoControl,
     Ioctl::{FILE_SET_SPARSE_BUFFER, FSCTL_SET_SPARSE},
@@ -43,6 +45,30 @@ struct Checkpoint {
     created: u64,
     identity: Option<(u32, u64)>,
     lengths: Vec<u64>,
+}
+
+// Wine can report the last write as the creation time. A second link keeps
+// the original file ID from being recycled if payload.part is replaced.
+const PIN: &str = "payload.ref";
+
+fn identity_at(path: &Path) -> Option<(u32, u64)> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()
+        .and_then(|file| crate::manager::file_identity(&file).ok())
+        .filter(|&(_, index)| index != 0)
+}
+
+pub(super) fn remove_pin(path: &Path) -> Result<()> {
+    let pin = path.with_file_name(PIN);
+    if let Some(id) = identity_at(&pin)
+        && identity_at(path) == Some(id)
+    {
+        fs::remove_file(pin)?;
+    }
+    Ok(())
 }
 
 pub(super) struct Ranges {
@@ -138,8 +164,11 @@ impl Ranges {
             let file = options.open(&path)?;
             let meta = file.metadata()?;
             if meta.len() == saved.plan.size
-                && meta.creation_time() == saved.created
                 && saved.identity == crate::manager::file_identity(&file).ok()
+                && (meta.creation_time() == saved.created
+                    || (meta.creation_time() == meta.last_write_time()
+                        && saved.identity.is_some()
+                        && identity_at(&work.join(PIN)) == saved.identity))
             {
                 return Ok(Some(Self {
                     plan: saved.plan,
@@ -195,6 +224,7 @@ impl Ranges {
             fs::remove_file(&state)?;
         }
         if path.try_exists()? {
+            remove_pin(&path)?;
             fs::remove_file(&path)?;
         }
         let file = options.create_new(true).open(&path)?;
@@ -321,6 +351,13 @@ impl Ranges {
             identity: crate::manager::file_identity(&self.file).ok(),
             lengths: lengths.to_vec(),
         };
+        if meta.creation_time() == meta.last_write_time()
+            && saved.identity.is_some_and(|(_, index)| index != 0)
+            && (1..self.plan.size).contains(&lengths.iter().sum())
+        {
+            // Volumes without hard links still require an exact creation time.
+            let _ = fs::hard_link(&self.path, self.path.with_file_name(PIN));
+        }
         let mut file = File::create(&temp)?;
         file.write_all(&serde_json::to_vec(&saved)?)?;
         file.sync_all()?;
@@ -338,6 +375,8 @@ impl Ranges {
             sparse(&self.file, false);
         }
         self.checkpoint(&self.snapshot())?;
+        drop(self.file);
+        remove_pin(&self.path)?;
         Ok(self.path)
     }
 }

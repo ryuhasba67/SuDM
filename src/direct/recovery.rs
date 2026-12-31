@@ -212,7 +212,8 @@ pub(crate) fn relocate(m: &Shared, j: &mut Job, folder: PathBuf) -> Result<()> {
     if result.is_err() {
         let _ = fs::remove_dir_all(&destination);
     } else {
-        // Remove only the two files copied from this job. Leave unknown files alone.
+        // Remove only files belonging to this job. Leave unknown files alone.
+        let _ = ranges::remove_pin(&original.join("payload.part"));
         for name in ["payload.part", "ranges.json"] {
             let _ = fs::remove_file(original.join(name));
         }

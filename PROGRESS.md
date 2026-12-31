@@ -1,5 +1,12 @@
 # Tiến độ Su Download Manager
 
+## 31/12/2026 · Thử nghiệm tải tiếp trên nhánh draft/wine-resume
+
+- Tách từ v0.3.3 tại 3eb517d để kiểm tra riêng. Chưa phát hành phần này. Trên Wine, ghi thêm 100 byte sau khi lưu tiến độ làm giờ tạo thay đổi cùng giờ sửa. Xóa rồi tạo tệp mới còn có thể nhận lại cùng mã tệp.
+- Thử giữ liên kết cứng tạm `payload.ref` cho tệp đang tải dở khi giờ tạo trùng giờ sửa. Nếu giờ tạo thay đổi, chỉ nhận lại dữ liệu khi mã tệp và ổ khớp mốc đã lưu, liên kết vẫn trỏ đến cùng tệp và giờ tạo trùng giờ sửa. Giữ kiểm tra từng byte của bài thử ban đầu. Thêm kiểm tra thay tệp cùng kích thước, bảo toàn tệp khác trùng tên liên kết và dọn liên kết khi hoàn tất.
+- Đạt `cargo fmt --check`, `git diff --check`, `cargo build --release --locked --offline` cho Windows x64 và `cargo test --release --locked --offline -- --test-threads=1` trên Wine với 72 đạt, 0 lỗi, 21 bỏ qua. Trên bản thử trước khi tách, chạy lặp hai bài tải tiếp và loại mốc không hợp lệ đạt 12/12 lần.
+- Cần kiểm tra trên Windows thật với NTFS và ổ không hỗ trợ liên kết cứng. Xác minh ảnh hưởng khi hai mốc giờ trùng nhau và khi hệ thống từ chối xóa liên kết ở bước hoàn tất. Chưa quyết định đưa thay đổi này vào bản ổn định.
+
 ## 31/12/2026 · Chuẩn bị phát hành v0.3.3
 
 - Dựa trên v0.3.2 tại 3a8a874. Khi đã có bản mới và bật thông báo cập nhật, nhấp biểu tượng khay hoặc chọn **Mở SuDM** để xem lại hộp thoại. Chọn **Không hiển thị lại cho đến lần bật máy sau** để tạm ẩn đến khi đăng xuất hoặc khởi động lại Windows. Vẫn có thể mở thủ công. Không thay đổi lịch kiểm tra, tự tải hoặc cài khi thoát.
