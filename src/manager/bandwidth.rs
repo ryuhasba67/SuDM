@@ -53,7 +53,7 @@ impl<R: Read> Read for Paced<'_, R> {
         let j = self.0;
         loop {
             if j.stop.load(Ordering::Relaxed) {
-                return Err(io::Error::other("Đã tạm dừng"));
+                return Err(io::Error::other(tr!("Đã tạm dừng", "Paused")));
             }
             if buf.is_empty() || (j.global.rate() == 0 && j.local.rate() == 0) {
                 return self.1.read(buf);
@@ -138,6 +138,33 @@ impl Job {
     }
 }
 impl Manager {
+    pub fn prioritize(
+        &mut self,
+        ids: &std::collections::HashSet<String>,
+        priority: Priority,
+    ) -> Result<()> {
+        let mut previous = Vec::new();
+        for (i, j) in self.jobs.iter_mut().enumerate() {
+            if j.status != Done && ids.contains(&j.id) {
+                previous.push((i, j.priority));
+                j.priority = priority;
+            }
+        }
+        ensure!(
+            !previous.is_empty(),
+            tr!(
+                "Chọn ít nhất một lượt chưa hoàn tất.",
+                "Select at least one unfinished download."
+            )
+        );
+        if let Err(e) = self.save() {
+            for (i, priority) in previous {
+                self.jobs[i].priority = priority;
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
     fn remaining(&self) -> u64 {
         (u64::from(self.settings.limit_kib) * 1024).saturating_sub(self.streams.values().sum())
     }
@@ -153,11 +180,14 @@ impl Manager {
             .jobs
             .iter()
             .position(|j| j.id == id && j.status != Done)
-            .context("Lượt tải đã kết thúc")?;
+            .context(tr!("Lượt tải đã kết thúc", "Download ended"))?;
         let j = &mut self.jobs[i];
         ensure!(
             limit == j.limit_kib || !self.streams.contains_key(id),
-            "Hãy tạm dừng lượt tải qua yt-dlp trước khi đổi tốc độ."
+            tr!(
+                "Hãy tạm dừng lượt tải qua yt-dlp trước khi đổi tốc độ.",
+                "Pause yt-dlp downloads before changing speed."
+            )
         );
         let old = (j.priority, j.limit_kib);
         (j.priority, j.limit_kib) = (priority, limit);

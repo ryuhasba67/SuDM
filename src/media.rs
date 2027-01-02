@@ -99,7 +99,10 @@ fn media_url(mut url: reqwest::Url, ipv4: bool) -> Result<String> {
             break;
         }
     }
-    bail!("Không tìm thấy video từ link ngắn Douyin. Hãy mở video và bấm nút SuDM trên trình phát.")
+    bail!(tr!(
+        "Không tìm thấy video từ link ngắn Douyin. Hãy mở video và bấm nút SuDM trên trình phát.",
+        "Could not find video at the Douyin short link. Open the video and click SuDM in the player."
+    ))
 }
 fn command(
     url: &str,
@@ -111,7 +114,10 @@ fn command(
     let bin = bin();
     ensure!(
         bin.join("yt-dlp.exe").is_file(),
-        "Thiếu bin/yt-dlp.exe. Xem hướng dẫn cài công cụ media."
+        tr!(
+            "Thiếu bin/yt-dlp.exe. Xem hướng dẫn cài công cụ media.",
+            "Missing bin/yt-dlp.exe. See the media tools guide."
+        )
     );
     let mut cmd = Command::new(bin.join("yt-dlp.exe"));
     if ipv4 {
@@ -198,7 +204,10 @@ fn probe(
     let start = std::time::Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
-            ensure!(status.success(), "Không có thông tin video");
+            ensure!(
+                status.success(),
+                tr!("Không có thông tin video", "No video information")
+            );
             break;
         }
         if start.elapsed() > Duration::from_secs(18)
@@ -206,7 +215,7 @@ fn probe(
         {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("Đã dừng dò video");
+            bail!(tr!("Đã dừng dò video", "Video lookup stopped"));
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -214,14 +223,16 @@ fn probe(
         .join()
         .ok()
         .flatten()
-        .context("Thiếu thông tin video")??;
+        .context(tr!("Thiếu thông tin video", "Missing video information"))??;
     Ok(line)
 }
 fn video_info(line: &str) -> Result<crate::preview::Info> {
     let info: serde_json::Value = serde_json::from_str(line)?;
     let exact = info["filesize"].as_u64().filter(|n| *n > 0);
     let size = exact.or_else(|| info["filesize_approx"].as_u64().filter(|n| *n > 0));
-    let title = info["title"].as_str().context("Không có tiêu đề")?;
+    let title = info["title"]
+        .as_str()
+        .context(tr!("Không có tiêu đề", "Untitled"))?;
     let ext = info["ext"].as_str().unwrap_or("mp4");
     Ok(crate::preview::Info {
         name: clean_name(&format!("{title}.{ext}")),
@@ -309,7 +320,7 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("Không chạy được yt-dlp")?;
+        .context(tr!("Không chạy được yt-dlp", "Could not run yt-dlp"))?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     let errors = thread::spawn(move || {
@@ -379,25 +390,27 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
     if !status.success() {
         if url.starts_with("https://www.douyin.com/video/") && err.to_lowercase().contains("cookie")
         {
-            bail!(
-                "Douyin yêu cầu phiên trình duyệt. Hãy phát video và bấm nút SuDM trên video để tải từ nguồn phát."
-            );
+            bail!(tr!(
+                "Douyin yêu cầu phiên trình duyệt. Hãy phát video và bấm nút SuDM trên video để tải từ nguồn phát.",
+                "Douyin requires a browser session. Play the video and click SuDM in the player."
+            ));
         }
         let detail = err
             .split_whitespace()
             .filter(|s| !s.contains("://"))
             .collect::<Vec<_>>()
             .join(" ");
-        bail!(
+        bail!(tr_format!(
             "Không tải được video. {}",
+            "Could not download video. {}",
             detail.chars().take(260).collect::<String>()
-        )
+        ))
     }
-    let file = file.context("Không tìm thấy video đầu ra")?;
+    let file = file.context(tr!("Không tìm thấy video đầu ra", "Video output missing"))?;
     let file = j.work().join(file).canonicalize()?;
     ensure!(
         file.parent() == Some(j.work().canonicalize()?.as_path()) && file.is_file(),
-        "Vị trí đầu ra không hợp lệ"
+        tr!("Vị trí đầu ra không hợp lệ", "Invalid output location")
     );
     let file = if j.output.audio_extension().is_some() {
         if j.output == Output::Mp3 || j.convert != crate::convert::Target::Keep {

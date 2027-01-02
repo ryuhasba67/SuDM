@@ -83,7 +83,7 @@
   bar.className = "bar";
   const go = make("button", bar, "go");
   go.type = "button";
-  go.title = "Tải bằng SuDM";
+  go.title = sudmText("Tải bằng SuDM", "Download with SuDM");
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   for (
@@ -105,7 +105,7 @@
   go.setAttribute("aria-label", go.title);
   const more = make("button", bar, "more");
   more.type = "button";
-  more.title = "Chọn thêm tệp và nguồn tải";
+  more.title = sudmText("Chọn thêm tệp và nguồn tải", "More files and sources");
   more.setAttribute("aria-label", more.title);
   const menu = make("section", root);
   const feedback = make("div", root, "status");
@@ -311,8 +311,8 @@
   function videoDetails(el) {
     const tags = [];
     if (el.videoHeight) tags.push(el.videoHeight + "p");
-    if (el.duration === Infinity) tags.push("Trực tiếp");
-    if (el.audioTracks?.length || el.webkitAudioDecodedByteCount > 0) tags.push("Có tiếng");
+    if (el.duration === Infinity) tags.push(sudmText("Trực tiếp", "Live"));
+    if (el.audioTracks?.length || el.webkitAudioDecodedByteCount > 0) tags.push(sudmText("Có tiếng", "With audio"));
     return tags;
   }
   function thumbnail(el) {
@@ -376,14 +376,14 @@
     closeMenu();
     clearTimeout(hideTimer);
     feedback.hidden = false;
-    feedback.textContent = "Đang gửi…";
+    feedback.textContent = sudmText("Đang gửi…", "Sending…");
     place();
     let error = "";
     try {
       const sources = [];
       for (const entry of entries) {
         if (!entry) {
-          if (entries.length === 1) error = "Chưa tìm thấy link riêng. Mở video hoặc chọn nguồn bằng mũi tên.";
+          if (entries.length === 1) error = sudmText("Chưa tìm thấy link riêng. Mở video hoặc chọn nguồn bằng mũi tên.", "No direct link found. Open the video or use the arrow to select a source.");
           sources.push({ url: "" });
           continue;
         }
@@ -399,10 +399,10 @@
               renderMenu(choices.map((source, i) => ({
                 entry: { ...source, filename: source.filename.replace(".mp4", "-" + (i + 1) + ".mp4") },
                 meta: [mediaSize(source.size), new URL(source.url).hostname].filter(Boolean),
-              })), "Douyin đã tải trước nhiều video. Chọn nguồn cần tải.");
+              })), sudmText("Douyin đã tải trước nhiều video. Chọn nguồn cần tải.", "Douyin preloaded several videos. Choose a source."));
               return;
             }
-            if (entries.length === 1) error = "Chưa xác định được nguồn phát Douyin. Chọn tệp video trong danh sách nguồn.";
+            if (entries.length === 1) error = sudmText("Chưa xác định được nguồn phát Douyin. Chọn tệp video trong danh sách nguồn.", "Cannot identify the Douyin stream. Select a video from the source list.");
             sources.push({ url: "", filename: "Video Douyin " + entry.name });
             continue;
           }
@@ -415,12 +415,12 @@
         const unique = [...new Map(sources.map((e, i) => [e.url || i, e])).values()];
         const result = await chrome.runtime.sendMessage(unique.length === 1
           ? { action: "send", entry: unique[0] } : { action: "send", entries: unique });
-        if (!result.ok) error = result.message || "Không thể gửi đến SuDM";
+        if (!result.ok) error = result.message || sudmText("Không thể gửi đến SuDM", "Could not send to SuDM");
       }
     } catch {
-      error = "Tải lại trang để kết nối";
+      error = sudmText("Tải lại trang để kết nối", "Reload the page to connect");
     }
-    feedback.textContent = error || "Đã gửi SuDM";
+    feedback.textContent = error || sudmText("Đã gửi SuDM", "Sent to SuDM");
     place();
     setTimeout(() => {
       locked = false;
@@ -442,10 +442,10 @@
       const height = el?.naturalHeight || el?.videoHeight;
       const dimensions = width && height ? width + " × " + height : "";
       const meta = [
-        entry.url === active?.url ? "Đang trỏ" : "",
+        entry.url === active?.url ? sudmText("Đang trỏ", "Current") : "",
         dimensions,
         entry.mode === "direct" && mediaSize(cached?.size),
-        playing(el) && "Đang phát",
+        playing(el) && sudmText("Đang phát", "Playing"),
         entry.name.match(/\.([a-z0-9]{2,5})$/i)?.[1].toUpperCase(),
       ].filter(Boolean);
       choices.set(entry.url, { entry, filename: cached?.filename || entry.filename, meta });
@@ -524,11 +524,11 @@
     choices = videoMenuOrder(choices);
     menu.replaceChildren();
     if (hint) make("div", menu).textContent = hint;
-    const target = choices.find((choice) => choice.meta[0] === "Đang trỏ")?.entry || choices[0]?.entry;
+    const target = choices.find((choice) => choice.meta[0] === sudmText("Đang trỏ", "Current"))?.entry || choices[0]?.entry;
     if (target && target.kind !== "Ảnh") {
       const quality = make("button", menu, "quality");
       quality.type = "button";
-      quality.textContent = "Chất lượng và âm thanh";
+      quality.textContent = sudmText("Chất lượng và âm thanh", "Quality and audio");
       quality.onclick = async (event) => {
         if (!event.isTrusted || !current?.isConnected || locked) return;
         const panel = document.createElement("div");
@@ -541,7 +541,7 @@
         if (request === menuRequest && !menu.hidden) place();
       };
     }
-    if (!choices.length) menu.textContent = "Chưa tìm thấy nguồn. Hãy mở riêng video rồi thử lại.";
+    if (!choices.length) menu.textContent = sudmText("Chưa tìm thấy nguồn. Hãy mở riêng video rồi thử lại.", "No source found. Open the video separately and try again.");
     const counts = new Map();
     const checks = [];
     const selected = () => choices.filter((_, i) => checks[i].checked);
@@ -554,13 +554,13 @@
       all.checked = count === choices.length;
       all.indeterminate = count > 0 && !all.checked;
       batch.disabled = !count;
-      batch.textContent = count ? "Tải " + count + " tệp đã chọn" : "Chọn nhiều tệp";
+      batch.textContent = count ? sudmText("Tải ", "Download ") + count + sudmText(" tệp đã chọn", " selected") : sudmText("Chọn nhiều tệp", "Select files");
     }
     if (choices.length > 1) {
       const label = make("label", menu, "all");
       all = make("input", label);
       all.type = "checkbox";
-      label.append("Chọn tất cả (" + choices.length + ")");
+      label.append(sudmText("Chọn tất cả (", "Select all (") + choices.length + ")");
       all.onchange = () => {
         for (const check of checks) check.checked = all.checked;
         updateBatch();
@@ -572,11 +572,11 @@
       const name = mediaLabel({ ...entry, filename }, number);
       const row = make("div", menu);
       row.className = "choice";
-      if (meta[0] === "Đang trỏ") row.setAttribute("aria-current", "true");
+      if (meta[0] === sudmText("Đang trỏ", "Current")) row.setAttribute("aria-current", "true");
       if (choices.length > 1) {
         const check = make("input", row);
         check.type = "checkbox";
-        check.setAttribute("aria-label", "Chọn " + name);
+        check.setAttribute("aria-label", sudmText("Chọn ", "Select ") + name);
         checks.push(check);
         check.onchange = updateBatch;
       }
@@ -603,7 +603,7 @@
     if (!e.isTrusted || locked || !current) return;
     if (!menu.hidden) return closeMenu();
     const request = ++menuRequest;
-    menu.textContent = "Đang tìm nguồn…";
+    menu.textContent = sudmText("Đang tìm nguồn…", "Finding sources…");
     menu.hidden = false;
     more.setAttribute("aria-expanded", "true");
     place();
@@ -843,14 +843,19 @@
   const parents = location.ancestorOrigins;
   const topHost = siteHost(parents?.length ? parents[parents.length - 1] : location.href);
   async function preferences() {
-    const { overlay, excludedSites } = await chrome.storage.local.get(["overlay", "excludedSites"]);
+    const { overlay, excludedSites, sudmEnglish: english } = await chrome.storage.local.get(["overlay", "excludedSites", "sudmEnglish"]);
+    sudmEnglish = english === true;
+    go.title = sudmText("Tải bằng SuDM", "Download with SuDM");
+    more.title = sudmText("Chọn thêm tệp và nguồn tải", "More files and sources");
+    go.setAttribute("aria-label", go.title);
+    more.setAttribute("aria-label", more.title);
     excluded = excludedSites?.includes(topHost) || false;
     enabled = overlay !== false && !excluded;
     if (!enabled) reset();
   }
   preferences();
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && (changes.overlay || changes.excludedSites)) return preferences();
+    if (area === "local" && (changes.overlay || changes.excludedSites || changes.sudmEnglish)) return preferences();
   });
   window.addEventListener("click", (event) => {
     if (!event.isTrusted || !(event.altKey || excluded) || !chrome.runtime.id) return;

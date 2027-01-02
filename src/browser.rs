@@ -143,7 +143,7 @@ impl Read for Body<'_> {
                 return Ok(n);
             }
             if self.job.check().is_err() {
-                return Err(io::Error::other("Đã tạm dừng"));
+                return Err(io::Error::other(tr!("Đã tạm dừng", "Paused")));
             }
             match self.rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(Packet::Data(data)) => self.chunk = Cursor::new(data),
@@ -151,9 +151,10 @@ impl Read for Body<'_> {
                 Err(mpsc::RecvTimeoutError::Timeout)
                     if start.elapsed() < Duration::from_secs(35) => {}
                 _ => {
-                    return Err(io::Error::other(
+                    return Err(io::Error::other(tr!(
                         "Mất kết nối hoặc phiên đăng nhập đã hết hạn. Mở trang nguồn và bấm tải lại trong trình duyệt.",
-                    ));
+                        "Connection lost or session expired. Open the source page and download again in your browser."
+                    )));
                 }
             }
         }
@@ -184,7 +185,10 @@ pub fn download(m: &Shared, j: &Job, session: &Session) -> Result<(PathBuf, Stri
     let (tx, rx) = mpsc::sync_channel(2);
     {
         let mut active = session.active.lock().unwrap();
-        ensure!(active.is_none(), "Lượt tải đang chạy");
+        ensure!(
+            active.is_none(),
+            tr!("Lượt tải đang chạy", "Download running")
+        );
         *active = Some(Upload {
             attempt: Uuid::new_v4().simple().to_string(),
             offset: 0,

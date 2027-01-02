@@ -18,7 +18,7 @@ impl Desktop {
         let icon = rect(a.left(), a.top() + 1., 44., 44.);
         p.rect_filled(icon, 11., c.tint);
         let kind = file_kind(&info.name, info.media);
-        mark(p, icon.center(), MENU[kind].0, 23., c.gold);
+        mark(p, icon.center(), menu()[kind].0, 23., c.gold);
         let host = parse_url(self.url.trim())
             .ok()
             .and_then(|u| u.host_str().map(str::to_owned))
@@ -27,8 +27,8 @@ impl Desktop {
         clipped(p, origin, &host, bold(16.), c.fg);
         let subtitle = match info.height {
             Some(height) => format!("Video  ·  {height}p"),
-            None if kind == 12 => "Tệp tải xuống".into(),
-            None => MENU[kind].1.into(),
+            None if kind == 12 => tr!("Tệp tải xuống", "Download").into(),
+            None => menu()[kind].1.into(),
         };
         text(
             p,
@@ -41,15 +41,15 @@ impl Desktop {
         p.text(
             pos2(end, a.top() + 10.),
             Align2::RIGHT_CENTER,
-            "Dung lượng",
+            tr!("Dung lượng", "Size"),
             font(12.5),
             c.sub,
         );
         let size = match info.size {
             Some(n) if info.estimate => format!("≈ {}", bytes(n)),
             Some(n) => bytes(n),
-            None if preview.pending() => "Đang kiểm tra…".into(),
-            None => "Chưa xác định".into(),
+            None if preview.pending() => tr!("Đang kiểm tra…", "Checking…").into(),
+            None => tr!("Chưa xác định", "Unknown").into(),
         };
         p.text(
             pos2(end, a.top() + 33.),
@@ -60,8 +60,16 @@ impl Desktop {
         );
         let tip = match info.size {
             Some(n) if !info.estimate => format!("{n} byte"),
-            Some(_) => "Ước tính từ nguồn video. Kích thước sau khi ghép có thể khác.".into(),
-            _ => "Một số nguồn chỉ cho biết dung lượng trong lúc tải.".into(),
+            Some(_) => tr!(
+                "Ước tính từ nguồn video. Kích thước sau khi ghép có thể khác.",
+                "Estimated by the source. Size may change after merging."
+            )
+            .into(),
+            _ => tr!(
+                "Một số nguồn chỉ cho biết dung lượng trong lúc tải.",
+                "Some sources only report size during the download."
+            )
+            .into(),
         };
         ui.interact(
             rect(end - 128., a.top(), 128., a.height()),
@@ -73,7 +81,7 @@ impl Desktop {
             ui,
             rect(a.right() - 34., a.top() + 6., 34., 34.),
             "link",
-            "Xem hoặc sửa địa chỉ tải",
+            tr!("Xem hoặc sửa địa chỉ tải", "View or edit download URL"),
             c,
         ) {
             self.show_url = !self.show_url;
@@ -117,7 +125,7 @@ impl Desktop {
             self.source(ui, c);
         }
         if !browser || self.show_url {
-            caption(ui, "link", "Địa chỉ tải", c);
+            caption(ui, "link", tr!("Địa chỉ tải", "Download URL"), c);
             let resp = ui.add(
                 TextEdit::singleline(&mut self.url)
                     .id_salt("url")
@@ -146,13 +154,15 @@ impl Desktop {
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(left, 0.), Layout::top_down(Align::Min), |ui| {
                 ui.horizontal(|ui| {
-                    caption(ui, "pencil", "Tên tệp", c);
+                    caption(ui, "pencil", tr!("Tên tệp", "File name"), c);
                     if !browser {
                         let size = match self.preview.info.size {
                             Some(n) if self.preview.info.estimate => format!("≈ {}", bytes(n)),
                             Some(n) => bytes(n),
-                            None if self.preview.pending() => "Đang kiểm tra…".into(),
-                            None => "Chưa rõ dung lượng".into(),
+                            None if self.preview.pending() => {
+                                tr!("Đang kiểm tra…", "Checking…").into()
+                            }
+                            None => tr!("Chưa rõ dung lượng", "Size unknown").into(),
                         };
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(RichText::new(size).font(bold(13.)).color(c.gold))
@@ -165,7 +175,7 @@ impl Desktop {
                         .font(bold(15.))
                         .margin(Margin::symmetric(11, 8))
                         .desired_width(f32::INFINITY)
-                        .hint_text("Dùng tên từ nguồn tải"),
+                        .hint_text(tr!("Dùng tên từ nguồn tải", "Use original file name")),
                 );
                 if resp.changed() {
                     self.preview.edited = self.preview.name != self.preview.info.name;
@@ -175,7 +185,7 @@ impl Desktop {
             });
             if let Some(g) = group {
                 ui.vertical(|ui| {
-                    caption(ui, "refresh-cw", "Đổi định dạng", c);
+                    caption(ui, "refresh-cw", tr!("Đổi định dạng", "Convert to"), c);
                     ui.spacing_mut().interact_size.y = 37.;
                     let target = &mut self.bulk.targets[g as usize];
                     conversion::picker(ui, g, target, Some(&input), c);
@@ -191,7 +201,11 @@ impl Desktop {
                         .font(sym(14.))
                         .color(c.gold),
                 );
-                ui.label(RichText::new("Sẽ lưu").color(c.sub).font(font(13.)));
+                ui.label(
+                    RichText::new(tr!("Sẽ lưu", "Save as"))
+                        .color(c.sub)
+                        .font(font(13.)),
+                );
                 let name = input.destination_name();
                 let (area, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
@@ -237,7 +251,7 @@ impl Desktop {
             text(
                 ui.painter(),
                 header.left_center() + vec2(27., 0.),
-                format!("{} tệp đã chọn", items.len()),
+                tr_format!("{} tệp đã chọn", "{} files selected", items.len()),
                 bold(16.),
                 c.fg,
             );
@@ -250,7 +264,11 @@ impl Desktop {
             ui.painter().text(
                 header.right_center(),
                 Align2::RIGHT_CENTER,
-                format!("Đổi {changed} tệp  ·  Giữ nguyên {} tệp", valid - changed),
+                tr_format!(
+                    "Đổi {changed} tệp  ·  Giữ nguyên {} tệp",
+                    "Convert {changed} files  ·  Keep {} originals",
+                    valid - changed
+                ),
                 font(13.),
                 c.sub,
             );
@@ -277,28 +295,37 @@ impl Desktop {
         let mixed = s.automatic && inputs.iter().skip(1).any(|i| category(i) != auto);
         let auto = auto.filter(|_| !mixed);
         let default = auto
-            .map(|v| format!("Tự động · {}", v.name))
+            .map(|v| tr_format!("Tự động · {}", "Auto · {}", category::display_name(&v.name)))
             .unwrap_or_else(|| {
                 if s.automatic {
-                    "Tự động phân loại".into()
+                    tr!("Tự động phân loại", "Auto categorize").into()
                 } else {
-                    "Thư mục mặc định".into()
+                    tr!("Thư mục mặc định", "Default folder").into()
                 }
             });
         let previous = self.choice;
         let selected = match self.choice {
             None => &default,
-            Some(0) => "Không phân loại",
+            Some(0) => tr!("Không phân loại", "Uncategorized"),
             Some(i) => s
                 .categories
                 .get(i - 1)
-                .map_or(default.as_str(), |v| &v.name),
+                .map_or(default.as_str(), |v| category::display_name(&v.name)),
         };
         ui.add_space(7.);
         ui.columns(2, |cols| {
             let left = &mut cols[0];
-            caption(left, "sliders-horizontal", "Chế độ tải", c);
-            let modes = ["Tự động (đề xuất)", "Tệp trực tiếp", "Video trên web"];
+            caption(
+                left,
+                "sliders-horizontal",
+                tr!("Chế độ tải", "Download mode"),
+                c,
+            );
+            let modes = [
+                tr!("Tự động (đề xuất)", "Auto (recommended)"),
+                tr!("Tệp trực tiếp", "Direct file"),
+                tr!("Video trên web", "Web video"),
+            ];
             ComboBox::from_id_salt("mode")
                 .width(left.available_width())
                 .selected_text(modes[self.mode])
@@ -308,48 +335,84 @@ impl Desktop {
                     }
                 });
             let right = &mut cols[1];
-            caption(right, "tag", "Danh mục", c);
+            caption(right, "tag", tr!("Danh mục", "Category"), c);
             ComboBox::from_id_salt("choice")
                 .width(right.available_width())
                 .truncate()
                 .selected_text(selected)
                 .show_ui(right, |ui| {
                     ui.selectable_value(&mut self.choice, None, &default);
-                    ui.selectable_value(&mut self.choice, Some(0), "Không phân loại");
+                    ui.selectable_value(
+                        &mut self.choice,
+                        Some(0),
+                        tr!("Không phân loại", "Uncategorized"),
+                    );
                     for (i, v) in s.categories.iter().enumerate() {
-                        ui.selectable_value(&mut self.choice, Some(i + 1), &v.name);
+                        ui.selectable_value(
+                            &mut self.choice,
+                            Some(i + 1),
+                            category::display_name(&v.name),
+                        );
                     }
                 });
         });
         let quality = if s.quality == 0 {
-            "chất lượng tốt nhất".into()
+            tr!("chất lượng tốt nhất", "best quality").into()
         } else {
-            format!("tối đa {}p", s.quality)
+            tr_format!("tối đa {}p", "up to {}p", s.quality)
         };
         let tip = match self.mode {
-            _ if batch => "Tệp đã đúng định dạng sẽ được giữ nguyên.".into(),
-            _ if inputs[0].browser.is_some() && !self.preview.info.media => {
-                "Giữ trình duyệt mở · 1 luồng · Tải lại từ đầu khi tiếp tục.".into()
-            }
-            _ if inputs[0].convert != crate::convert::Target::Keep => {
-                "SuDM sẽ đổi định dạng sau khi tải xong và chỉ lưu tệp kết quả.".into()
-            }
-            _ if self.preview.info.resumable == Some(true) => {
-                "Tệp trực tiếp · Có thể tải tiếp nếu nguồn không thay đổi.".into()
-            }
-            _ if self.preview.info.resumable == Some(false) => {
-                "Tệp trực tiếp · Nguồn không hỗ trợ tải tiếp an toàn.".into()
-            }
-            1 => "Lưu nguyên tệp ở đường dẫn này, không tìm video trong trang.".into(),
+            _ if batch => tr!(
+                "Tệp đã đúng định dạng sẽ được giữ nguyên.",
+                "Files already in the target format will be kept."
+            )
+            .into(),
+            _ if inputs[0].browser.is_some() && !self.preview.info.media => tr!(
+                "Giữ trình duyệt mở · 1 luồng · Tải lại từ đầu khi tiếp tục.",
+                "Keep your browser open · 1 connection · Resumes from the beginning."
+            )
+            .into(),
+            _ if inputs[0].convert != crate::convert::Target::Keep => tr!(
+                "SuDM sẽ đổi định dạng sau khi tải xong và chỉ lưu tệp kết quả.",
+                "SuDM will convert the download and save only the result."
+            )
+            .into(),
+            _ if self.preview.info.resumable == Some(true) => tr!(
+                "Tệp trực tiếp · Có thể tải tiếp nếu nguồn không thay đổi.",
+                "Direct file · Resumable if the source stays unchanged."
+            )
+            .into(),
+            _ if self.preview.info.resumable == Some(false) => tr!(
+                "Tệp trực tiếp · Nguồn không hỗ trợ tải tiếp an toàn.",
+                "Direct file · Safe resume unavailable."
+            )
+            .into(),
+            1 => tr!(
+                "Lưu nguyên tệp ở đường dẫn này, không tìm video trong trang.",
+                "Save the file at this URL without searching the page for videos."
+            )
+            .into(),
             _ if inputs[0].output != crate::media::Output::Auto => inputs[0].output.label(),
-            2 => format!("Tìm video trên trang và ghép hình với âm thanh, {quality}."),
+            2 => tr_format!(
+                "Tìm video trên trang và ghép hình với âm thanh, {quality}.",
+                "Find video on the page and merge with audio, {quality}."
+            ),
             _ if self.preview.info.media => {
-                format!("Video trên web · Chọn {quality} và ghép âm thanh nếu cần.")
+                tr_format!(
+                    "Video trên web · Chọn {quality} và ghép âm thanh nếu cần.",
+                    "Web video · Select {quality} and merge audio if needed."
+                )
             }
-            _ if self.preview.pending() || inputs[0].url.is_empty() => {
-                "SuDM tự nhận diện liên kết tệp hoặc trang phát video.".into()
-            }
-            _ => "Tệp trực tiếp · Giữ nguyên chất lượng và chia luồng khi có thể.".into(),
+            _ if self.preview.pending() || inputs[0].url.is_empty() => tr!(
+                "SuDM tự nhận diện liên kết tệp hoặc trang phát video.",
+                "SuDM detects direct links and video pages automatically."
+            )
+            .into(),
+            _ => tr!(
+                "Tệp trực tiếp · Giữ nguyên chất lượng và chia luồng khi có thể.",
+                "Direct file · Original quality and multiple connections when available."
+            )
+            .into(),
         };
         let (line, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
         mark(
@@ -368,12 +431,15 @@ impl Desktop {
         );
         let resp = resp
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Bấm để xem cách chọn chế độ tải");
+            .on_hover_text(tr!(
+                "Bấm để xem cách chọn chế độ tải",
+                "How to choose a download mode"
+            ));
         Popup::from_toggle_button_response(&resp).width(460.).show(|ui| {
             for (title,explanation) in [
-                ("Tự động", "SuDM nhận diện liên kết và chọn một trong hai cách bên dưới."),
-                ("Tệp trực tiếp", "Lưu tệp gốc, chẳng hạn ảnh, tài liệu, tệp nén hoặc video MP4. SuDM chia tệp thành nhiều phần để tải nhanh hơn nếu máy chủ cho phép."),
-                ("Video trên web", "Tìm video trong trang phát, HLS hoặc DASH và ghép hình với tiếng nếu cần. Chất lượng cao nhất theo giới hạn ở Cài đặt → Tải xuống."),
+                (tr!("Tự động", "Auto"), tr!("SuDM nhận diện liên kết và chọn một trong hai cách bên dưới.", "SuDM detects the link and selects a mode below.")),
+                (tr!("Tệp trực tiếp", "Direct file"), tr!("Lưu tệp gốc, chẳng hạn ảnh, tài liệu, tệp nén hoặc video MP4. SuDM chia tệp thành nhiều phần để tải nhanh hơn nếu máy chủ cho phép.", "Save an original image, document, archive or MP4. SuDM downloads in parts when the server allows it.")),
+                (tr!("Video trên web", "Web video"), tr!("Tìm video trong trang phát, HLS hoặc DASH và ghép hình với tiếng nếu cần. Chất lượng cao nhất theo giới hạn ở Cài đặt → Tải xuống.", "Find video on a page, HLS or DASH stream and merge audio if needed. Quality is limited by Settings → Downloads.")),
             ] {
                 ui.label(RichText::new(title).font(bold(14.)).color(c.gold));
                 ui.label(explanation);
@@ -408,7 +474,13 @@ impl Desktop {
                 .iter()
                 .any(|i| parse_url(&i.url).is_ok_and(|u| i.media(&u)))
         {
-            ui.colored_label(c.red, "Thiếu công cụ video trong thư mục bin.");
+            ui.colored_label(
+                c.red,
+                tr!(
+                    "Thiếu công cụ video trong thư mục bin.",
+                    "Missing video tools in the bin folder."
+                ),
+            );
         }
         (inputs, enter)
     }

@@ -5,7 +5,10 @@ use pdf_writer::{Content, Filter, Name, Pdf as Document, Rect, Ref};
 fn read(j: &Job, path: &Path, name: &str, dir: &Path) -> Result<DynamicImage> {
     ensure!(
         Group::of(name) == Some(Group::Image),
-        "Nguồn không phải ảnh được hỗ trợ."
+        tr!(
+            "Nguồn không phải ảnh được hỗ trợ.",
+            "Unsupported image source."
+        )
     );
     let decoded = dir.join("heic.png");
     let path = if extension(name) == "heic" {
@@ -23,7 +26,10 @@ fn read(j: &Job, path: &Path, name: &str, dir: &Path) -> Result<DynamicImage> {
     let mut decoder = reader.into_decoder()?;
     ensure!(
         decoder.total_bytes() <= MAX_BYTES,
-        "Ảnh sau giải mã vượt 256 MiB."
+        tr!(
+            "Ảnh sau giải mã vượt 256 MiB.",
+            "Decoded image exceeds 256 MiB."
+        )
     );
     let orientation = decoder.orientation()?;
     let mut img = DynamicImage::from_decoder(decoder)?;
@@ -68,10 +74,15 @@ pub(super) fn convert(m: &Shared, j: &Job, files: &[(PathBuf, String)], dest: &P
                     "-quality",
                     "75",
                 ]);
-                run_ffmpeg(&mut cmd, j, dest, None)
-                    .context("Không nén được ảnh bằng bin/ffmpeg.exe")?;
+                run_ffmpeg(&mut cmd, j, dest, None).context(tr!(
+                    "Không nén được ảnh bằng bin/ffmpeg.exe",
+                    "Could not compress image with bin/ffmpeg.exe"
+                ))?;
             }
-            _ => anyhow::bail!("Không hỗ trợ định dạng ảnh này"),
+            _ => anyhow::bail!(tr!(
+                "Không hỗ trợ định dạng ảnh này",
+                "Unsupported image format"
+            )),
         }
         return Ok(());
     }
@@ -82,8 +93,13 @@ pub(super) fn convert(m: &Shared, j: &Job, files: &[(PathBuf, String)], dest: &P
     pdf.pages(pages).kids(ids.clone()).count(files.len() as i32);
     for (i, ((path, name), id)) in files.iter().zip(ids).enumerate() {
         j.check()?;
-        let img = read(j, path, name, dir)
-            .with_context(|| format!("Không đọc được ảnh thứ {}", i + 1))?;
+        let img = read(j, path, name, dir).with_context(|| {
+            tr_format!(
+                "Không đọc được ảnh thứ {}",
+                "Could not read image {}",
+                i + 1
+            )
+        })?;
         let (w, h) = (img.width() as i32, img.height() as i32);
         let image = Ref::new(id.get() + 1);
         let content = Ref::new(id.get() + 2);

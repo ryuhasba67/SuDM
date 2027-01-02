@@ -78,6 +78,17 @@ expect(!local.sessionOrigins.length, "Clear site opt-in");
 expect(scan.mediaSize(1) === "1 B" && scan.mediaSize(1536) === "1.5 KB" &&
   scan.mediaSize(2147483648) === "2.0 GB", "Consistent file sizes");
 const paired = chrome.runtime.sendMessage;
+for (const language of ["en", "vi"]) {
+  chrome.runtime.sendMessage = async () => ({ok: true, message: "SuDM " + manifest.version, language});
+  await scan.connect();
+  const english = language === "en";
+  expect(local.sudmEnglish === english && popup.documentElement.lang === language, "Sync desktop language");
+  expect(popup.getElementById("quality").textContent === (english ? "Quality" : "Chất lượng"), "Quality label");
+  expect(popup.getElementById("tabs").textContent.includes(english ? "Audio" : "Âm thanh"), "Tab language");
+  expect(popup.getElementById("code").getAttribute("placeholder") === (english ? "Paste pairing code" : "Dán mã ghép nối"), "Pairing hint");
+  expect(popup.getElementById("entries").textContent.includes("a.mp4"), "Switching language preserves filenames");
+}
+chrome.runtime.sendMessage = paired;
 chrome.runtime.sendMessage = async () => ({ok:false,pairing:true,message:"Mã không đúng"});
 await scan.connect("invalid-test-value");
 expect(!local.token && !popup.getElementById("settings").hidden &&
@@ -277,6 +288,15 @@ async function checkSessionDownloads() {
       valid &&= opts.credentials === "include" && !JSON.stringify(opts).includes(prefs.token) &&
         !Object.keys(opts.headers).some((h) => /cookie|sudm/i.test(h));
       if (scenario === "redirect") throw Error("login redirect");
+      if (probe && scenario === "partial200") return new Response("abcdef", {
+        headers: { "Content-Length": "6", "Content-Range": "bytes 0-5/120" },
+      });
+      if (probe && (scenario === "one" || scenario === "badRange")) {
+        return new Response("a", { status: 206, headers: {
+          "Content-Range": scenario === "one" ? "bytes 0-0/1" : "bytes 0-1/1", "Content-Length": "1",
+        } });
+      }
+      if (!probe && scenario === "one") return new Response("a", { headers: { "Content-Length": "1" } });
       if (scenario === "html" || (!probe && scenario === "expired")) {
         return new Response("signin", { headers: { "Content-Type": "text/html", "Content-Length": "6" } });
       }
@@ -291,7 +311,7 @@ async function checkSessionDownloads() {
     events.push(action);
     if (action === "prompt") {
       const input = JSON.parse(opts.body);
-      valid &&= input.size === 6 && input.mode === "direct" && input.source_page === "https://example.org/vi/"
+      valid &&= input.size === (scenario === "one" ? 1 : 6) && input.mode === "direct" && input.source_page === "https://example.org/vi/"
         && input.url === protectedFile.url && !/cookie|test-only/i.test(opts.body);
       return new Response(sessionId, { status: scenario === "old" ? 400 : 202 });
     }
@@ -306,15 +326,18 @@ async function checkSessionDownloads() {
     ["old", "probe,prompt", false], ["cancel", "probe,prompt,poll", true],
     ["expired", "probe,prompt,poll,file,fail", true], ["short", "probe,prompt,poll,file,data,fail", true],
     ["ok", "probe,prompt,poll,file,data,end", true],
+    ["badRange", "probe", false], ["one", "probe,prompt,poll,file,data,end", true],
+    ["partial200", "probe", false],
   ]) {
     scenario = name;
     events = [];
     chunks = "";
     valid = true;
-    const result = await take(protectedFile);
+    const result = await take(["one", "badRange"].includes(name) ? {...protectedFile, totalBytes: 1} : protectedFile);
     expect(result === (accepted ? "suggest,cancel-42,erase-42-interrupted" : "suggest"), "Browser fallback " + name);
     expect(valid && events.join() === order, "Session isolation " + name + " " + events.join());
     if (name === "ok") expect(chunks === "abcdef", "Authenticated bytes preserved");
+    if (name === "one") expect(chunks === "a", "One-byte file preserved");
   }
   events = [];
   for (const extra of [{incognito:true}, {url:protectedFile.url + "?id=1"}, {finalUrl:"https://cdn.example.org/a.zip"}]) {

@@ -95,7 +95,13 @@ impl Ranges {
                     saved = total;
                     last = Instant::now();
                 }
-                ensure!(!writer.is_finished(), "Không lưu được tiến độ tải");
+                ensure!(
+                    !writer.is_finished(),
+                    tr!(
+                        "Không lưu được tiến độ tải",
+                        "Could not save download progress"
+                    )
+                );
                 Ok(())
             });
             drop(tx);
@@ -186,7 +192,10 @@ impl Ranges {
                 && (1..=MAX_PARTS).contains(&p.count)
                 && p.count as u64 <= size
         });
-        let count = if import {
+        let count = if tag.is_empty() {
+            // Without a validator even consecutive requests can return different revisions.
+            1
+        } else if import {
             old.as_ref().unwrap().count
         } else {
             part_count(size, lanes)
@@ -201,8 +210,10 @@ impl Ranges {
         if count > 1 {
             sparse(&file, true);
         }
-        file.set_len(size)
-            .context("Không thể tạo tệp tạm đủ dung lượng")?;
+        file.set_len(size).context(tr!(
+            "Không thể tạo tệp tạm đủ dung lượng",
+            "Could not allocate the temporary file"
+        ))?;
         let out = Self {
             plan: Plan { size, tag, count },
             path,
@@ -277,7 +288,10 @@ impl Ranges {
         .checkpoint(&counts)?;
         ensure!(
             Self::saved(work)?.is_some_and(|s| s.snapshot() == counts && s.plan == self.plan),
-            "Không xác minh được tiến độ trên ổ mới"
+            tr!(
+                "Không xác minh được tiến độ trên ổ mới",
+                "Could not verify progress on the new drive"
+            )
         );
         Ok(())
     }
@@ -294,7 +308,10 @@ impl Ranges {
     pub fn writer(&self, i: usize) -> Result<File> {
         let (start, end) = self.plan.bounds(i);
         let len = self.len(i);
-        ensure!(len < end - start, "Phần tải đã đầy");
+        ensure!(
+            len < end - start,
+            tr!("Phần tải đã đầy", "Part already full")
+        );
         // An independent handle has its own cursor. try_clone would share it.
         let mut file = OpenOptions::new().write(true).open(&self.path)?;
         file.seek(SeekFrom::Start(start + len))?;
@@ -308,7 +325,10 @@ impl Ranges {
         let meta = self.file.metadata()?;
         ensure!(
             meta.len() == self.plan.size,
-            "Tệp tạm đã thay đổi kích thước"
+            tr!(
+                "Tệp tạm đã thay đổi kích thước",
+                "Temporary file size changed"
+            )
         );
         if self.plan.tag.is_empty() {
             return Ok(());
@@ -332,7 +352,10 @@ impl Ranges {
     pub fn finish(self) -> Result<PathBuf> {
         for i in 0..self.plan.count {
             let (start, end) = self.plan.bounds(i);
-            ensure!(self.len(i) == end - start, "Phần tải chưa đầy đủ");
+            ensure!(
+                self.len(i) == end - start,
+                tr!("Phần tải chưa đầy đủ", "Incomplete download part")
+            );
         }
         if self.plan.count > 1 {
             sparse(&self.file, false);

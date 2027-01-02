@@ -12,7 +12,12 @@ pub(super) struct Schedule {
 }
 
 fn parse(value: &str) -> anyhow::Result<u16> {
-    let invalid = || anyhow::anyhow!("Nhập giờ theo dạng HH:MM, ví dụ 22:30.");
+    let invalid = || {
+        anyhow::anyhow!(tr!(
+            "Nhập giờ theo dạng HH:MM, ví dụ 22:30.",
+            "Enter time as HH:MM, e.g. 22:30."
+        ))
+    };
     let (h, m) = value.trim().split_once(':').ok_or_else(invalid)?;
     anyhow::ensure!(
         (1..=2).contains(&h.len())
@@ -44,10 +49,19 @@ impl Schedule {
 
     pub(super) fn form(&mut self, ui: &mut Ui, c: Palette) {
         card(ui, c, |ui| {
-            ui.checkbox(&mut self.enabled, "Chỉ tải trong khung giờ hằng ngày");
+            ui.checkbox(
+                &mut self.enabled,
+                tr!(
+                    "Chỉ tải trong khung giờ hằng ngày",
+                    "Download only during these hours each day"
+                ),
+            );
             ui.add_enabled_ui(self.enabled, |ui| {
                 ui.horizontal(|ui| {
-                    for (label, value) in [("Từ", &mut self.start), ("Đến", &mut self.end)] {
+                    for (label, value) in [
+                        (tr!("Từ", "From"), &mut self.start),
+                        (tr!("Đến", "To"), &mut self.end),
+                    ] {
                         ui.label(label);
                         ui.add(
                             TextEdit::singleline(value)
@@ -56,15 +70,15 @@ impl Schedule {
                                 .margin(Margin::symmetric(9, 6)),
                         );
                     }
-                    hint(ui, "Giờ Windows · 24 giờ", c);
+                    hint(ui, tr!("Giờ Windows · 24 giờ", "Windows time · 24-hour"), c);
                 });
             });
             match self.daily() {
                 Ok(Some(d)) => {
                     let state = if d.contains(Daily::now()) {
-                        "Đang trong giờ tải"
+                        tr!("Đang trong giờ tải", "Within schedule")
                     } else {
-                        "Ngoài giờ tải"
+                        tr!("Ngoài giờ tải", "Outside schedule")
                     };
                     ui.colored_label(
                         c.gold,
@@ -72,7 +86,11 @@ impl Schedule {
                             "{state}  ·  {} → {}{}",
                             Daily::time(d.start),
                             Daily::time(d.end),
-                            if d.end < d.start { " hôm sau" } else { "" }
+                            if d.end < d.start {
+                                tr!(" hôm sau", " next day")
+                            } else {
+                                ""
+                            }
                         ),
                     );
                 }
@@ -80,31 +98,53 @@ impl Schedule {
                     ui.colored_label(c.red, e.to_string());
                 }
                 _ => {
-                    hint(ui, "Không giới hạn giờ tải.", c);
+                    hint(
+                        ui,
+                        tr!("Không giới hạn giờ tải.", "No time restrictions."),
+                        c,
+                    );
                 }
             }
             hint(
                 ui,
-                "Hết giờ, SuDM dừng tải và xếp hàng lại. Lượt bạn tự tạm dừng vẫn chờ. Giữ máy thức và mở SuDM để tải đúng giờ.",
+                tr!(
+                    "Hết giờ, SuDM dừng tải và xếp hàng lại. Lượt bạn tự tạm dừng vẫn chờ. Giữ máy thức và mở SuDM để tải đúng giờ.",
+                    "When the period ends, SuDM requeues active downloads. Manually paused downloads stay paused. Keep your PC awake and SuDM open."
+                ),
                 c,
             );
         });
         ui.add_space(4.);
         card(ui, c, |ui| {
-            ui.label(RichText::new("Khi tất cả tệp tải thành công").font(bold(14.)));
+            ui.label(
+                RichText::new(tr!(
+                    "Khi tất cả tệp tải thành công",
+                    "After all downloads succeed"
+                ))
+                .font(bold(14.)),
+            );
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.action, None, "Không làm gì");
+                ui.selectable_value(&mut self.action, None, tr!("Không làm gì", "Do nothing"));
                 for action in [Finish::Sleep, Finish::Shutdown] {
                     ui.selectable_value(&mut self.action, Some(action), action.label());
                 }
             });
             hint(
                 ui,
-                "Chỉ áp dụng một lần. Bạn có 60 giây để hủy. Thêm tệp, tạm dừng, gặp lỗi hoặc thoát SuDM sẽ hủy tùy chọn này.",
+                tr!(
+                    "Chỉ áp dụng một lần. Bạn có 60 giây để hủy. Thêm tệp, tạm dừng, gặp lỗi hoặc thoát SuDM sẽ hủy tùy chọn này.",
+                    "Applies once. You have 60 seconds to cancel. Adding files, pausing, errors or exiting SuDM cancels the action."
+                ),
                 c,
             );
             if self.action == Some(Finish::Shutdown) {
-                ui.colored_label(c.gold, "Hãy lưu công việc trước khi hẹn tắt máy.");
+                ui.colored_label(
+                    c.gold,
+                    tr!(
+                        "Hãy lưu công việc trước khi hẹn tắt máy.",
+                        "Save your work before scheduling a shutdown."
+                    ),
+                );
             }
         });
     }
@@ -128,7 +168,7 @@ impl Desktop {
             (Some(h), Some(a)) if end - x >= 704. => format!("{h} · {}", a.label()),
             (_, Some(a)) => format!("Xong · {}", a.label()),
             (Some(h), _) => h,
-            _ => "Lịch tải".into(),
+            _ => tr!("Lịch tải", "Schedule").into(),
         };
         let width: f32 = if active { 200. } else { 116. };
         let wide = end - x >= 734.;
@@ -140,7 +180,10 @@ impl Desktop {
             active,
             c,
         )
-        .on_hover_text("Lịch tải và tùy chọn khi hoàn tất")
+        .on_hover_text(tr!(
+            "Lịch tải và tùy chọn khi hoàn tất",
+            "Schedule and completion options"
+        ))
         .clicked()
         {
             let daily = s.daily.unwrap_or(Daily {
@@ -160,11 +203,18 @@ impl Desktop {
             ui,
             rect(end - 84. - mini_width, 80., mini_width, 34.),
             "app-window",
-            if wide { "Thu gọn" } else { "" },
+            if wide {
+                tr!("Thu gọn", "Compact")
+            } else {
+                ""
+            },
             false,
             c,
         )
-        .on_hover_text("Cửa sổ thu gọn luôn nổi")
+        .on_hover_text(tr!(
+            "Cửa sổ thu gọn luôn nổi",
+            "Always-on-top compact window"
+        ))
         .clicked()
         {
             self.open_mini = true;
@@ -182,18 +232,28 @@ impl Desktop {
             ui.set_width(360.);
             ui.add_space(8.);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Đã tải xong tất cả tệp").font(bold(17.)));
                 ui.label(
-                    RichText::new(format!("{} sau {seconds} giây", action.label()))
-                        .font(bold(25.))
-                        .color(c.gold),
+                    RichText::new(tr!("Đã tải xong tất cả tệp", "All downloads complete"))
+                        .font(bold(17.)),
+                );
+                ui.label(
+                    RichText::new(tr_format!(
+                        "{} sau {seconds} giây",
+                        "{} in {seconds}s",
+                        action.label()
+                    ))
+                    .font(bold(25.))
+                    .color(c.gold),
                 );
                 ui.add_space(8.);
                 let (r, _) = ui.allocate_exact_size(vec2(330., 7.), Sense::hover());
                 bar(ui, r, seconds as f32 / 60., c);
                 ui.add_space(8.);
-                ui.add_sized([240., 38.], Button::new("Hủy · Giữ máy hoạt động"))
-                    .clicked()
+                ui.add_sized(
+                    [240., 38.],
+                    Button::new(tr!("Hủy · Giữ máy hoạt động", "Cancel · Keep PC awake")),
+                )
+                .clicked()
             })
             .inner
         });
@@ -221,23 +281,30 @@ impl Desktop {
         }
         let waiting = m.settings.daily.filter(|d| !d.contains(Daily::now()));
         let state = if first.is_some_and(|j| j.converting.is_some()) {
-            "Đang đổi định dạng".into()
+            tr!("Đang đổi định dạng", "Converting").into()
         } else if running > 0 {
-            format!("{running} đang tải  ·  {queued} chờ")
+            tr_format!(
+                "{running} đang tải  ·  {queued} chờ",
+                "{running} active  ·  {queued} queued"
+            )
         } else if queued > 0
             && let Some(d) = waiting
         {
-            format!("{queued} chờ đến {}", Daily::time(d.start))
+            tr_format!(
+                "{queued} chờ đến {}",
+                "{queued} waiting until {}",
+                Daily::time(d.start)
+            )
         } else if queued > 0 {
-            format!("{queued} đang chờ")
+            tr_format!("{queued} đang chờ", "{queued} queued")
         } else if m.jobs.iter().any(|j| j.status == Error) {
-            "Có lượt tải lỗi".into()
+            tr!("Có lượt tải lỗi", "Some downloads failed").into()
         } else if m.jobs.iter().any(|j| j.status != Done) {
-            "Tạm dừng".into()
+            tr!("Tạm dừng", "Paused").into()
         } else if !m.jobs.is_empty() {
-            "Đã tải xong".into()
+            tr!("Đã tải xong", "Complete").into()
         } else {
-            "Hàng đợi trống".into()
+            tr!("Hàng đợi trống", "Queue empty").into()
         };
         let job = first
             .or_else(|| m.jobs.iter().find(|j| j.status == Queued))
@@ -290,7 +357,7 @@ impl Desktop {
                     text(
                         p,
                         pos2(14., 55.),
-                        "Mở SuDM để thêm liên kết",
+                        tr!("Mở SuDM để thêm liên kết", "Open SuDM to add links"),
                         font(13.),
                         c.sub,
                     );
@@ -299,7 +366,7 @@ impl Desktop {
                     ui,
                     rect(right - 30., 7., 30., 30.),
                     "external-link",
-                    "Mở cửa sổ chính",
+                    tr!("Mở cửa sổ chính", "Open main window"),
                     c,
                 )
             })

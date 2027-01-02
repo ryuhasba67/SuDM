@@ -55,9 +55,9 @@ pub(super) fn groups(ui: &mut Ui, items: &mut [Input], targets: &mut [Target; 5]
         ui.columns(if compact { 2 } else { 1 }, |cols| {
             for (ui, &g) in cols.iter_mut().zip(pair) {
                 let (icon, label) = match g {
-                    Group::Image => ("image", "Hình ảnh"),
+                    Group::Image => ("image", tr!("Hình ảnh", "Images")),
                     Group::Video => ("film", "Video"),
-                    Group::Audio => ("file-music", "Âm thanh"),
+                    Group::Audio => ("file-music", tr!("Âm thanh", "Audio")),
                     Group::Pdf => ("file-text", "PDF"),
                     Group::Office => ("file-text", "Office"),
                 };
@@ -70,11 +70,11 @@ pub(super) fn groups(ui: &mut Ui, items: &mut [Input], targets: &mut [Target; 5]
                 let title = if compact {
                     label.to_owned()
                 } else if g == Group::Pdf {
-                    "Tất cả tệp PDF".into()
+                    tr!("Tất cả tệp PDF", "All PDFs").into()
                 } else if g == Group::Office {
-                    "Tất cả tài liệu Office".into()
+                    tr!("Tất cả tài liệu Office", "All Office documents").into()
                 } else {
-                    format!("Tất cả {}", label.to_lowercase())
+                    tr_format!("Tất cả {}", "All {}", label.to_lowercase())
                 };
                 text(p, a.left_center() + vec2(32., 0.), title, bold(13.5), c.fg);
                 let width = if compact { 135. } else { 162. };
@@ -102,10 +102,10 @@ pub(super) fn groups(ui: &mut Ui, items: &mut [Input], targets: &mut [Target; 5]
 pub(super) fn summary(input: &Input) -> String {
     let source = input.source_name();
     if !input.convert.needed(&source) {
-        return "Giữ nguyên".into();
+        return tr!("Giữ nguyên", "Keep original").into();
     }
     if input.convert == Target::Merge {
-        return "Gộp PDF".into();
+        return tr!("Gộp PDF", "Merge PDF").into();
     }
     format!(
         "{} → {}",
@@ -125,7 +125,7 @@ pub(super) fn folder(
     let recent = manager.lock().unwrap().recent_folders.clone();
     let dest = custom.as_deref().unwrap_or(default);
     let label = if mixed && custom.is_none() {
-        "Theo danh mục của từng tệp".to_owned()
+        tr!("Theo danh mục của từng tệp", "By file category").to_owned()
     } else {
         dest.display().to_string()
     };
@@ -137,9 +137,9 @@ pub(super) fn folder(
         .on_hover_text(format!(
             "{label}\n{}",
             if recent.is_empty() {
-                "Chọn thư mục lưu tệp"
+                tr!("Chọn thư mục lưu tệp", "Choose a download folder")
             } else {
-                "Chọn thư mục gần đây"
+                tr!("Chọn thư mục gần đây", "Choose a recent folder")
             }
         ));
     let p = ui.painter();
@@ -148,7 +148,7 @@ pub(super) fn folder(
     text(
         p,
         a.left_center() + vec2(36., 0.),
-        "Lưu vào",
+        tr!("Lưu vào", "Save to"),
         font(13.),
         c.sub,
     );
@@ -168,15 +168,17 @@ pub(super) fn folder(
             c.gold,
         );
     }
+    focus_ring(&response, c);
     if tool(
         ui,
         rect(a.right() - 34., a.top() + 2., 32., 32.),
         "ellipsis",
-        "Chọn thư mục khác",
+        tr!("Chọn thư mục khác", "Choose another folder"),
         c,
     ) || recent.is_empty() && response.clicked()
     {
-        let mut picker = rfd::FileDialog::new().set_title("Chọn thư mục lưu tệp");
+        let mut picker = rfd::FileDialog::new()
+            .set_title(tr!("Chọn thư mục lưu tệp", "Choose a download folder"));
         if let Some(dir) = dest.ancestors().find(|p| p.is_dir()) {
             picker = picker.set_directory(dir);
         }
@@ -189,7 +191,7 @@ pub(super) fn folder(
             ui,
             rect(a.right() - 70., a.top() + 2., 32., 32.),
             "rotate-ccw",
-            "Dùng lại thư mục theo danh mục",
+            tr!("Dùng lại thư mục theo danh mục", "Use category folder"),
             c,
         )
     {
@@ -200,7 +202,7 @@ pub(super) fn folder(
             .width(area.width())
             .show(|ui| {
                 ui.label(
-                    RichText::new("Thư mục gần đây")
+                    RichText::new(tr!("Thư mục gần đây", "Recent folders"))
                         .color(c.gold)
                         .font(bold(13.)),
                 );
@@ -222,14 +224,23 @@ pub(super) fn folder(
                     }
                 });
                 ui.separator();
-                if ui.button("Xóa lịch sử thư mục").clicked() {
+                if ui
+                    .button(tr!("Xóa lịch sử thư mục", "Clear recent folders"))
+                    .clicked()
+                {
                     let mut q = manager.lock().unwrap();
                     if let Err(e) = q.clear_folders() {
-                        q.warning = format!("Không lưu được lịch sử thư mục · {e}");
+                        q.warning = tr_format!(
+                            "Không lưu được lịch sử thư mục · {e}",
+                            "Could not save recent folders · {e}"
+                        );
                     }
                     ui.close();
                 }
             });
+    }
+    if !mixed || custom.is_some() {
+        verification::free_space(ui, custom.as_deref().unwrap_or(default), c);
     }
 }
 pub(super) fn requirements(ui: &mut Ui, items: &[Input], c: Palette) {
@@ -237,6 +248,13 @@ pub(super) fn requirements(ui: &mut Ui, items: &[Input], c: Palette) {
         .iter()
         .any(|i| i.convert != Target::Keep && matches!(i.group(), Some(Group::Pdf | Group::Office)))
     {
-        preferences::hint(ui, "Đổi tài liệu cần cài LibreOffice trên máy.", c);
+        preferences::hint(
+            ui,
+            tr!(
+                "Đổi tài liệu cần cài LibreOffice trên máy.",
+                "Document conversion requires LibreOffice."
+            ),
+            c,
+        );
     }
 }

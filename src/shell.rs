@@ -25,6 +25,25 @@ use winreg::{
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const ENTRY: &str = "SuDM";
+pub fn internet_available() -> Option<bool> {
+    use windows_sys::Win32::{
+        NetworkManagement::IpHelper::GetNetworkConnectivityHint, Networking::WinSock::*,
+    };
+    let mut hint = NL_NETWORK_CONNECTIVITY_HINT::default();
+    if unsafe { GetNetworkConnectivityHint(&mut hint) } != 0 {
+        return None;
+    }
+    let level = hint.ConnectivityLevel;
+    if level == NetworkConnectivityLevelHintInternetAccess {
+        Some(true)
+    } else if level == NetworkConnectivityLevelHintNone
+        || level == NetworkConnectivityLevelHintLocalAccess
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
 const SESSION: &str = if cfg!(test) {
     r"Software\SuDM\TestSession"
 } else {
@@ -85,8 +104,10 @@ pub fn finish(action: crate::manager::Finish) -> Result<()> {
             return Err(io::Error::last_os_error().into());
         }
         let _handle = OwnedHandle::from_raw_handle(token);
-        let mut enable = TOKEN_PRIVILEGES::default();
-        enable.PrivilegeCount = 1;
+        let mut enable = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            ..Default::default()
+        };
         let privilege = &mut enable.Privileges[0];
         if LookupPrivilegeValueW(null(), SE_SHUTDOWN_NAME, &mut privilege.Luid) == 0 {
             return Err(io::Error::last_os_error().into());
@@ -132,13 +153,20 @@ pub fn starts_with_windows() -> bool {
 pub fn startup(enabled: bool) -> Result<()> {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
         .create_subkey(RUN)
-        .context("Không mở được cài đặt khởi động của Windows")?;
+        .context(tr!(
+            "Không mở được cài đặt khởi động của Windows",
+            "Cannot open Windows startup settings"
+        ))?;
     if enabled {
-        key.set_value(ENTRY, &command()?)
-            .context("Không bật được khởi động cùng Windows")?;
+        key.set_value(ENTRY, &command()?).context(tr!(
+            "Không bật được khởi động cùng Windows",
+            "Could not enable startup with Windows"
+        ))?;
     } else if starts_with_windows() {
-        key.delete_value(ENTRY)
-            .context("Không tắt được khởi động cùng Windows")?;
+        key.delete_value(ENTRY).context(tr!(
+            "Không tắt được khởi động cùng Windows",
+            "Could not disable startup with Windows"
+        ))?;
     }
     Ok(())
 }
@@ -214,9 +242,19 @@ unsafe extern "system" fn on_message(
                 if menu.is_null() {
                     return 0;
                 }
-                AppendMenuW(menu, MF_STRING, 1, wide("Mở SuDM").as_ptr());
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    1,
+                    wide(tr!("Mở SuDM", "Open SuDM")).as_ptr(),
+                );
                 AppendMenuW(menu, MF_SEPARATOR, 0, null());
-                AppendMenuW(menu, MF_STRING, 2, wide("Thoát SuDM").as_ptr());
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    2,
+                    wide(tr!("Thoát SuDM", "Exit SuDM")).as_ptr(),
+                );
                 let mut p = POINT::default();
                 GetCursorPos(&mut p);
                 SetForegroundWindow(hwnd);
@@ -247,7 +285,7 @@ pub struct Tray(NOTIFYICONDATAW);
 impl Tray {
     pub fn install(window: &Window) -> Result<Self> {
         let RawWindowHandle::Win32(handle) = window.window_handle()?.as_raw() else {
-            anyhow::bail!("Cần cửa sổ Windows")
+            anyhow::bail!(tr!("Cần cửa sổ Windows", "Windows window required"))
         };
         let hwnd = handle.hwnd.get() as HWND;
         let mut icon = NOTIFYICONDATAW {
@@ -256,7 +294,8 @@ impl Tray {
             uID: 1,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: CALLBACK,
-            hIcon: unsafe { LoadIconW(GetModuleHandleW(null()), 1usize as *const u16) },
+            // MAKEINTRESOURCEW(1) identifies the icon embedded by assets/app.rc.
+            hIcon: unsafe { LoadIconW(GetModuleHandleW(null()), std::ptr::without_provenance(1)) },
             ..Default::default()
         };
         for (dst, src) in icon
@@ -273,12 +312,18 @@ impl Tray {
             let taskbar = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
             ensure!(
                 SetWindowSubclass(hwnd, Some(on_message), 1, taskbar as usize) != 0,
-                "Không gắn được menu khay hệ thống"
+                tr!(
+                    "Không gắn được menu khay hệ thống",
+                    "Could not attach system tray menu"
+                )
             );
             let tray = Self(icon);
             ensure!(
                 Shell_NotifyIconW(NIM_ADD, &tray.0) != 0,
-                "Windows không hiển thị được biểu tượng khay hệ thống"
+                tr!(
+                    "Windows không hiển thị được biểu tượng khay hệ thống",
+                    "Windows could not show a tray icon"
+                )
             );
             Ok(tray)
         }

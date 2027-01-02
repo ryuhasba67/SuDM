@@ -10,28 +10,43 @@ use std::{
 struct Temporary(StatusCode, Option<u64>);
 impl std::fmt::Display for Temporary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Máy chủ trả về HTTP {}", self.0)
+        write!(
+            f,
+            "{} {}",
+            tr!("Máy chủ trả về HTTP", "Server returned HTTP"),
+            self.0
+        )
     }
 }
 impl std::error::Error for Temporary {}
 
 pub(super) fn status(code: StatusCode, headers: &HeaderMap) -> Result<()> {
     match code.as_u16() {
+        200 if headers.contains_key(CONTENT_RANGE) => {
+            bail!(tr!(
+                "Máy chủ trả về phạm vi dữ liệu trong phản hồi tệp đầy đủ.",
+                "The server returned a byte range in a full-file response."
+            ))
+        }
         200..=299 => Ok(()),
-        401 | 403 | 410 => bail!(
-            "HTTP {code}. Liên kết có thể đã hết hạn hoặc cần đăng nhập. Mở trang nguồn để lấy liên kết mới."
-        ),
+        401 | 403 | 410 => bail!(tr_format!(
+            "HTTP {code}. Liên kết có thể đã hết hạn hoặc cần đăng nhập. Mở trang nguồn để lấy liên kết mới.",
+            "HTTP {code}. Link expired or sign-in required. Open the source page to get a new link."
+        )),
         408 | 425 | 429 | 500 | 502 | 503 | 504 => {
             let after = headers
                 .get(RETRY_AFTER)
                 .map(|_| header(headers, RETRY_AFTER).parse().unwrap_or(u64::MAX));
             Err(Temporary(code, after).into())
         }
-        _ => bail!("Máy chủ trả về HTTP {code}"),
+        _ => bail!(tr_format!(
+            "Máy chủ trả về HTTP {code}",
+            "Server returned HTTP {code}"
+        )),
     }
 }
 
-pub(super) fn quick_retry(e: &anyhow::Error) -> bool {
+pub(crate) fn quick_retry(e: &anyhow::Error) -> bool {
     use io::ErrorKind::*;
     if let Some(e) = e.downcast_ref::<reqwest::Error>() {
         return e.is_timeout() || e.is_connect() || e.is_body();
@@ -70,16 +85,25 @@ pub(super) fn validate_change(
         return Ok(());
     }
     let Some((size, tag)) = remote else {
-        bail!("Nguồn mới không hỗ trợ tải tiếp. Đã giữ liên kết cũ và dữ liệu tải dở.");
+        bail!(tr!(
+            "Nguồn mới không hỗ trợ tải tiếp. Đã giữ liên kết cũ và dữ liệu tải dở.",
+            "The new source cannot resume. Original link and downloaded data kept."
+        ));
     };
-    let saved = saved.context("Không xác minh được phần đã tải. Dữ liệu cũ được giữ nguyên.")?;
+    let saved = saved.context(tr!(
+        "Không xác minh được phần đã tải. Dữ liệu cũ được giữ nguyên.",
+        "Could not verify downloaded data. Existing data kept."
+    ))?;
     ensure!(
         tag.len() > 2
             && tag.starts_with('"')
             && tag.ends_with('"')
             && saved.plan.size == size
             && saved.plan.tag == tag,
-        "Nguồn mới khác dung lượng hoặc không khớp ETag mạnh. Đã giữ phần tải dở."
+        tr!(
+            "Nguồn mới khác dung lượng hoặc không khớp ETag mạnh. Đã giữ phần tải dở.",
+            "Size or strong ETag mismatch. Partial download kept."
+        )
     );
     Ok(())
 }
@@ -90,21 +114,36 @@ fn compare(mut old: impl Read, mut fresh: impl Read, mut remaining: u64, j: &Job
     while remaining > 0 {
         j.check()?;
         let n = remaining.min(a.len() as u64) as usize;
-        old.read_exact(&mut a[..n])
-            .context("Không đọc được tệp tạm")?;
+        old.read_exact(&mut a[..n]).context(tr!(
+            "Không đọc được tệp tạm",
+            "Could not read temporary file"
+        ))?;
         fresh.read_exact(&mut b[..n])?;
         ensure!(
             a[..n] == b[..n],
-            "Dữ liệu từ liên kết mới không khớp. Đã giữ nguyên phần tải dở."
+            tr!(
+                "Dữ liệu từ liên kết mới không khớp. Đã giữ nguyên phần tải dở.",
+                "Data mismatch at new link. Partial download kept."
+            )
         );
         remaining -= n as u64;
     }
-    ensure!(fresh.read(&mut [0])? == 0, "Nguồn mới trả thừa dữ liệu");
+    ensure!(
+        fresh.read(&mut [0])? == 0,
+        tr!(
+            "Nguồn mới trả thừa dữ liệu",
+            "New source returned excess data"
+        )
+    );
     Ok(())
 }
 
 pub(super) fn verify_change(client: &Client, j: &Job, old: &Ranges) -> Result<()> {
-    let url = parse_url(j.replacement.as_deref().context("Thiếu địa chỉ mới")?)?;
+    let url = parse_url(
+        j.replacement
+            .as_deref()
+            .context(tr!("Thiếu địa chỉ mới", "Missing new URL"))?,
+    )?;
     let previous = parse_url(&j.url)?;
     // ETags are scoped to a resource. Verify every saved byte across sites or paths.
     let same_path = previous.origin() == url.origin() && previous.path() == url.path();
@@ -129,7 +168,10 @@ pub(super) fn verify_change(client: &Client, j: &Job, old: &Ranges) -> Result<()
                 && valid_range(r.headers(), start, end, old.plan.size)
                 && validator(r.headers()) == old.plan.tag
                 && r.content_length().is_none_or(|v| v == count),
-            "Không xác minh được phạm vi của nguồn mới"
+            tr!(
+                "Không xác minh được phạm vi của nguồn mới",
+                "Could not verify range from new source"
+            )
         );
         local.seek(SeekFrom::Start(start))?;
         compare(&mut local, j.paced(r), count, j)?;
@@ -155,7 +197,10 @@ pub(crate) fn relocate(m: &Shared, j: &mut Job, folder: PathBuf) -> Result<()> {
     fs::create_dir_all(&folder)?;
     ensure!(
         !folder.starts_with(&original),
-        "Không lưu bên trong thư mục tạm của lượt tải"
+        tr!(
+            "Không lưu bên trong thư mục tạm của lượt tải",
+            "Cannot save inside the download's temporary folder"
+        )
     );
     j.folder = folder;
     j.scratch = None;
@@ -169,17 +214,29 @@ pub(crate) fn relocate(m: &Shared, j: &mut Job, folder: PathBuf) -> Result<()> {
     }
     ensure!(
         !destination.try_exists()?,
-        "Thư mục tạm đích đã tồn tại. Hãy chọn nơi lưu khác."
+        tr!(
+            "Thư mục tạm đích đã tồn tại. Hãy chọn nơi lưu khác.",
+            "The destination temporary folder already exists. Choose another location."
+        )
     );
     if !original.try_exists()? {
-        ensure!(j.bytes == 0, "Không tìm thấy phần đã tải trên ổ cũ.");
+        ensure!(
+            j.bytes == 0,
+            tr!(
+                "Không tìm thấy phần đã tải trên ổ cũ.",
+                "Downloaded data missing from original drive."
+            )
+        );
         return m.lock().unwrap().commit_recovery(j);
     }
     ensure!(
         !j.folder
             .canonicalize()?
             .starts_with(original.canonicalize()?),
-        "Không lưu bên trong thư mục tạm của lượt tải"
+        tr!(
+            "Không lưu bên trong thư mục tạm của lượt tải",
+            "Cannot save inside the download's temporary folder"
+        )
     );
     // A merged PDF can have independent Range checkpoints under this directory.
     // Keep them together until the result is published or the job is removed.
@@ -193,15 +250,20 @@ pub(crate) fn relocate(m: &Shared, j: &mut Job, folder: PathBuf) -> Result<()> {
         j.scratch = Some(
             original
                 .parent()
-                .ok_or_else(|| anyhow!("Thư mục tạm không hợp lệ"))?
+                .ok_or_else(|| {
+                    anyhow!(tr!("Thư mục tạm không hợp lệ", "Invalid temporary folder"))
+                })?
                 .to_owned(),
         );
         return m.lock().unwrap().commit_recovery(j);
     }
     if let Some(r) = &saved {
-        crate::space::require(&j.folder, r.plan.size, "Ổ mới")?;
+        crate::space::require(&j.folder, r.plan.size, tr!("Ổ mới", "New drive"))?;
     }
-    fs::create_dir(&destination).context("Không tạo được thư mục tạm mới")?;
+    fs::create_dir(&destination).context(tr!(
+        "Không tạo được thư mục tạm mới",
+        "Could not create temporary folder"
+    ))?;
     let result = (|| {
         if let Some(r) = &saved {
             r.copy_to(&destination, j)?;

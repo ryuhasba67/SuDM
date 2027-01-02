@@ -5,6 +5,7 @@ use uuid::Uuid;
 struct Sandbox(PathBuf);
 mod browser_session;
 mod conversion;
+mod review;
 mod timing;
 
 #[test]
@@ -392,6 +393,23 @@ fn desktop_bulk_and_bandwidth() -> Result<()> {
     Ok(())
 }
 #[test]
+fn windows_names_stay_valid_after_shortening() {
+    let long = format!("{}.zip", "🎞".repeat(130));
+    let name = clean_name(&long);
+    assert!(name.ends_with(".zip"));
+    assert!(name.encode_utf16().count() + " (9999)".len() <= 255);
+    let long = format!("{} .more_than_sixteen_chars", "a".repeat(129));
+    let name = clean_name(&long);
+    assert!(!name.ends_with(['.', ' ']));
+    assert_eq!(clean_name(&name), name);
+    let reserved = clean_name(&format!("CON.{}.txt", "z".repeat(150)));
+    assert!(reserved.starts_with("_CON.") && reserved.ends_with(".txt"));
+    assert_eq!(clean_name(&reserved), reserved);
+    assert_eq!(clean_name("COMA.txt"), "COMA.txt");
+    assert_eq!(clean_name("LPT1.txt"), "_LPT1.txt");
+}
+
+#[test]
 fn modes_and_paths() {
     for u in [
         "file:///C:/test",
@@ -546,17 +564,11 @@ fn download_times_in_table() -> Result<()> {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        for expected in [
-            "Thời gian tải",
-            "Hoàn tất lúc",
-            "01:02:03",
-            "14:08:55",
-            "29/12/2026",
-            "00:00:19",
-            "00:00:46",
-            "—",
-        ] {
+        for expected in ["Thời gian tải", "01:02:03", "00:00:19", "00:00:46", "—"] {
             assert!(labels.contains(&expected), "{width} {expected} {labels:?}");
+        }
+        for value in ["Hoàn tất lúc", "14:08:55", "29/12/2026"] {
+            assert_eq!(labels.contains(&value), width >= 1000);
         }
     }
     Ok(())
@@ -647,6 +659,73 @@ fn removal_refuses_wrong_file_and_preserves_job_on_error() -> Result<()> {
     Ok(())
 }
 #[test]
+fn resume_does_not_start_jobs_when_save_fails() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    q.add(input("https://example.org/paused"))?;
+    q.action("pause", "")?;
+    q.add(input("https://example.org/failed"))?;
+    q.jobs[0].status = Status::Error;
+    q.jobs[0].error = "HTTP 503".into();
+    q.save()?;
+    fs::create_dir(tmp.0.join("test.tmp"))?;
+    assert!(q.action("resume", "").is_err());
+    assert!(q.next_ready(std::time::Instant::now()).is_none());
+    assert_eq!(q.jobs[0].status, Status::Error);
+    assert_eq!(q.jobs[0].error, "HTTP 503");
+    assert_eq!(q.jobs[1].status, Status::Paused);
+    fs::remove_dir(tmp.0.join("test.tmp"))?;
+    q.action("resume", "")?;
+    assert!(
+        q.jobs
+            .iter()
+            .all(|j| j.status == Status::Queued && j.error.is_empty())
+    );
+    Ok(())
+}
+
+#[test]
+fn clear_history_restores_order_when_save_fails() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    for i in 0..5 {
+        q.add(input(&format!("https://example.org/{i}.bin")))?;
+        if i % 2 == 0 {
+            q.jobs[0].status = Status::Done;
+        }
+    }
+    q.save()?;
+    fs::create_dir(tmp.0.join("test.tmp"))?;
+    assert!(q.action("clear", "").is_err());
+    let names = |q: &Manager| q.jobs.iter().map(|j| j.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&q), ["4.bin", "3.bin", "2.bin", "1.bin", "0.bin"]);
+    fs::remove_dir(tmp.0.join("test.tmp"))?;
+    q.action("clear", "")?;
+    assert_eq!(names(&tmp.queue().lock().unwrap()), ["3.bin", "1.bin"]);
+    Ok(())
+}
+
+#[test]
+fn failed_pairing_rotation_keeps_current_connection() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let mut q = m.lock().unwrap();
+    let old = q.token.clone();
+    q.extension_version = Some(update::VERSION.into());
+    fs::create_dir(tmp.0.join("test.tmp"))?;
+    assert!(q.action("rotate", "").is_err());
+    assert!(q.token == old);
+    assert_eq!(q.extension_version.as_deref(), Some(update::VERSION));
+    fs::remove_dir(tmp.0.join("test.tmp"))?;
+    q.action("rotate", "")?;
+    assert!(q.token != old && q.extension_version.is_none());
+    assert!(tmp.queue().lock().unwrap().token == q.token);
+    Ok(())
+}
+
+#[test]
 fn batch_save_failure_rolls_back_only_new_jobs() -> Result<()> {
     let tmp = Sandbox::new();
     let m = tmp.queue();
@@ -706,7 +785,9 @@ fn paired_status_tracks_extension_version() {
 fn mock_update(m: &Shared) {
     let mut m = m.lock().unwrap();
     let u = &mut m.updates;
-    u.changes = Some(("0.3.4".into(), "- Hiện hộp thoại cập nhật khi mở SuDM từ khay hệ thống.\n- Cho phép tạm ẩn hộp thoại đến lần bật máy sau.".into()));
+    let mut next = semver::Version::parse(update::VERSION).unwrap();
+    next.patch += 1;
+    u.changes = Some((next.to_string(), "- Hiện hộp thoại cập nhật khi mở SuDM từ khay hệ thống.\n- Cho phép tạm ẩn hộp thoại đến lần bật máy sau.".into()));
     u.available = true;
     u.size = 256 * 1024 * 1024;
     u.busy = true;
@@ -1689,6 +1770,22 @@ fn collision_with_separate_temp_folder_asks_only_once() -> Result<()> {
 }
 
 #[test]
+fn publish_long_windows_path_keeps_both_files() -> Result<()> {
+    let tmp = Sandbox::new();
+    let part = tmp.0.join("payload.part");
+    let name = clean_name(&format!("{}.zip", "🎞".repeat(130)));
+    fs::write(&part, b"new")?;
+    fs::write(tmp.0.join(&name), b"original")?;
+    let saved = manager::publish(&part, &tmp.0, &name, &|_, _, _| {
+        Ok(manager::Decision::KeepBoth)
+    })?;
+    assert!(saved.ends_with(" (1).zip"));
+    assert_eq!(fs::read(tmp.0.join(name))?, b"original");
+    assert_eq!(fs::read(tmp.0.join(saved))?, b"new");
+    Ok(())
+}
+
+#[test]
 fn collision_rechecks_target_and_reserves_suffix_without_overwriting() -> Result<()> {
     let tmp = Sandbox::new();
     let part = tmp.0.join("payload.part");
@@ -2076,6 +2173,31 @@ fn audio_media_fixture() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "Local HTTP server returning an incomplete file with status 200"]
+fn range_probe_must_not_publish_partial_200() -> Result<()> {
+    let tmp = Sandbox::new();
+    let m = tmp.queue();
+    let server = Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("{e}"))?;
+    let url = format!("http://{}/archive.zip", server.server_addr());
+    let task = thread::spawn(move || -> Result<()> {
+        let req = server
+            .recv_timeout(std::time::Duration::from_secs(5))?
+            .unwrap();
+        req.respond(Response::from_data(b"PK".to_vec()).with_header(
+            tiny_http::Header::from_bytes("Content-Range", "bytes 0-1/4096").unwrap(),
+        ))?;
+        Ok(())
+    });
+    m.lock().unwrap().add(input(&url))?;
+    let job = m.lock().unwrap().jobs[0].clone();
+    let result = manager::run(&m, &job, 8);
+    task.join().unwrap()?;
+    assert!(result.is_err());
+    assert!(!job.folder.join("archive.zip").exists());
+    Ok(())
+}
+
 #[test]
 #[ignore = "Requires permission to connect to localhost"]
 fn paired_bridge() -> Result<()> {

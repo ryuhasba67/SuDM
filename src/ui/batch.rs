@@ -38,7 +38,7 @@ impl Edit {
             .desired_width(f32::INFINITY)
             .font(font(13.5))
             .margin(Margin::symmetric(7, 4))
-            .hint_text("Nhập tên tệp")
+            .hint_text(tr!("Nhập tên tệp", "Enter a file name"))
             .show(&mut field);
         let resp = output.response;
         if std::mem::take(&mut self.focus) {
@@ -53,14 +53,14 @@ impl Edit {
             ui,
             rect(a.right() - 60., a.top(), 30., 30.),
             "check",
-            "Lưu tên (Enter)",
+            tr!("Lưu tên (Enter)", "Save name (Enter)"),
             c,
         );
         if tool(
             ui,
             rect(a.right() - 30., a.top(), 30., 30.),
             "x",
-            "Hủy đổi tên (Esc)",
+            tr!("Hủy đổi tên (Esc)", "Cancel rename (Esc)"),
             c,
         ) {
             return true;
@@ -127,7 +127,7 @@ impl List {
                     mark(
                         ui.painter(),
                         a.left_center() + vec2(13., 0.),
-                        MENU[file_kind(&name, false)].0,
+                        menu()[file_kind(&name, false)].0,
                         15.,
                         c.sub,
                     );
@@ -170,13 +170,13 @@ impl List {
                         filename_label(ui.painter(), area, &name, font(13.5), color);
                         if editable {
                             if r.on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text(format!("Đổi tên · {name}"))
+                                .on_hover_text(tr_format!("Đổi tên · {name}", "Rename · {name}"))
                                 .clicked()
                                 || tool(
                                     ui,
                                     rect(right - 30., a.top(), 30., 30.),
                                     "pencil",
-                                    "Đổi tên tệp",
+                                    tr!("Đổi tên tệp", "Rename file"),
                                     c,
                                 )
                             {
@@ -188,7 +188,10 @@ impl List {
                                 });
                             }
                         } else {
-                            r.on_hover_text(format!("{name}\nĐổi tên PDF ở ảnh đầu tiên."));
+                            r.on_hover_text(tr_format!(
+                                "{name}\nĐổi tên PDF ở ảnh đầu tiên.",
+                                "{name}\nRename the PDF on the first image."
+                            ));
                         }
                         let p = ui.painter();
                         if file.size > 0 {
@@ -217,7 +220,7 @@ impl List {
                             ui,
                             rect(right, a.top(), 30., 30.),
                             "x",
-                            "Bỏ khỏi lượt tải",
+                            tr!("Bỏ khỏi lượt tải", "Remove from download"),
                             c,
                         )
                     {
@@ -228,7 +231,10 @@ impl List {
         if self.invalid() {
             ui.colored_label(
                 c.red,
-                "Tên tệp không hợp lệ. Kiểm tra ký tự và độ dài (tối đa 130 ký tự).",
+                tr!(
+                    "Tên tệp không hợp lệ. Kiểm tra ký tự và độ dài (tối đa 130 ký tự).",
+                    "Invalid file name. Check the characters and length (up to 130 characters)."
+                ),
             );
         } else if start.is_some() {
             self.editing = start;
@@ -238,9 +244,9 @@ impl List {
             let (a, r) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::click());
             let r = r.on_hover_cursor(CursorIcon::PointingHand);
             let (icon, label) = if self.expanded {
-                ("chevron-up", "Thu gọn")
+                ("chevron-up", tr!("Thu gọn", "Compact"))
             } else {
-                ("chevron-down", "Xem thêm")
+                ("chevron-down", tr!("Xem thêm", "Show more"))
             };
             let p = ui.painter();
             p.rect_filled(a, 7., if r.hovered() { c.tint } else { c.raised });

@@ -17,11 +17,26 @@ pub enum Output {
 impl Output {
     pub fn label(self) -> String {
         match self {
-            Self::Auto => "Theo cài đặt SuDM".into(),
-            Self::Best => "Video · Chất lượng tốt nhất của nguồn".into(),
-            Self::Height(h) => format!("Video · {h}p theo lựa chọn trong tiện ích"),
-            Self::Original => "Chỉ âm thanh gốc · Giữ codec, đuôi tệp tùy nguồn".into(),
-            Self::Mp3 => "Chỉ âm thanh · Chuyển sang MP3".into(),
+            Self::Auto => tr!("Theo cài đặt SuDM", "Use SuDM settings").into(),
+            Self::Best => tr!(
+                "Video · Chất lượng tốt nhất của nguồn",
+                "Video · Best available quality"
+            )
+            .into(),
+            Self::Height(h) => tr_format!(
+                "Video · {h}p theo lựa chọn trong tiện ích",
+                "Video · {h}p selected in the extension"
+            ),
+            Self::Original => tr!(
+                "Chỉ âm thanh gốc · Giữ codec, đuôi tệp tùy nguồn",
+                "Original audio only · Keep codec, extension depends on source"
+            )
+            .into(),
+            Self::Mp3 => tr!(
+                "Chỉ âm thanh · Chuyển sang MP3",
+                "Audio only · Convert to MP3"
+            )
+            .into(),
         }
     }
 
@@ -61,7 +76,7 @@ fn catalog(line: &str) -> Result<String> {
     let info: Value = serde_json::from_str(line)?;
     let list = info["formats"]
         .as_array()
-        .context("Thiếu danh sách nguồn")?;
+        .context(tr!("Thiếu danh sách nguồn", "Missing source list"))?;
     let mut heights = BTreeMap::new();
     let mut audio = false;
     let mut separate = false;
@@ -91,7 +106,7 @@ fn catalog(line: &str) -> Result<String> {
     }
     let mut choices = Vec::new();
     if video {
-        choices.push(json!({"output":"best", "label":"Video tốt nhất"}));
+        choices.push(json!({"output":"best", "label":tr!("Video tốt nhất", "Best video")}));
     }
     for (h, f) in heights.into_iter().rev().take(24) {
         let mut parts = vec![format!("{h}p")];
@@ -105,19 +120,22 @@ fn catalog(line: &str) -> Result<String> {
             parts.push(format!("{:.1} MB", n as f64 / 1048576.));
         }
         if mux {
-            parts.push("Ghép tiếng".into());
+            parts.push(tr!("Ghép tiếng", "Merge audio").into());
         } else if f["acodec"] == "none" {
-            parts.push("Chỉ hình".into());
+            parts.push(tr!("Chỉ hình", "Video only").into());
         } else if f["acodec"].is_string() {
-            parts.push("Có tiếng".into());
+            parts.push(tr!("Có tiếng", "With audio").into());
         }
         choices.push(json!({"output":{"height":h}, "label":parts.join(" · ")}));
     }
     if audio || unknown {
-        choices.push(json!({"output":"original","label":"Âm thanh gốc · Giữ codec"}));
-        choices.push(json!({"output":"mp3","label":"Chuyển sang MP3"}));
+        choices.push(json!({"output":"original","label":tr!("Âm thanh gốc · Giữ codec", "Original audio · Keep codec")}));
+        choices.push(json!({"output":"mp3","label":tr!("Chuyển sang MP3", "Convert to MP3")}));
     }
-    ensure!(!choices.is_empty(), "Không có nguồn phù hợp");
+    ensure!(
+        !choices.is_empty(),
+        tr!("Không có nguồn phù hợp", "No compatible source")
+    );
     Ok(json!({"choices":choices, "live":info["is_live"] == true, "unknownAudio": !audio && unknown}).to_string())
 }
 
@@ -127,7 +145,7 @@ pub fn formats(url: &str, ipv4: bool) -> Result<String> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK
         .try_lock()
-        .map_err(|_| anyhow::anyhow!("Đang dò một video khác"))?;
+        .map_err(|_| anyhow::anyhow!(tr!("Đang dò một video khác", "Checking another video")))?;
     inspect_formats(url.as_str(), ipv4)
 }
 
@@ -296,7 +314,10 @@ pub(super) fn extract_audio(j: &Job, input: &Path) -> Result<PathBuf> {
     let codec = String::from_utf8_lossy(&probe.stdout);
     ensure!(
         probe.status.success() && !codec.trim().is_empty(),
-        "Nguồn không có âm thanh đọc được. Hãy chọn video từ trang."
+        tr!(
+            "Nguồn không có âm thanh đọc được. Hãy chọn video từ trang.",
+            "No readable audio. Select video from the page."
+        )
     );
     let mp3 = j.output == Output::Mp3 && j.convert == crate::convert::Target::Keep;
     let ext = if mp3 {
@@ -325,11 +346,17 @@ pub(super) fn extract_audio(j: &Job, input: &Path) -> Result<PathBuf> {
     }
     if let Err(e) = crate::convert::run_ffmpeg(&mut cmd, j, &dest, None) {
         let _ = std::fs::remove_file(&dest);
-        return Err(e).context("Không tách được âm thanh từ nguồn đã chọn");
+        return Err(e).context(tr!(
+            "Không tách được âm thanh từ nguồn đã chọn",
+            "Cannot extract audio from this source"
+        ));
     }
     if !dest.metadata().is_ok_and(|m| m.len() > 0) {
         let _ = std::fs::remove_file(&dest);
-        bail!("Không tách được âm thanh từ nguồn đã chọn");
+        bail!(tr!(
+            "Không tách được âm thanh từ nguồn đã chọn",
+            "Cannot extract audio from this source"
+        ));
     }
     Ok(dest)
 }

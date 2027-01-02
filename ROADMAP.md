@@ -1,6 +1,6 @@
 # Lộ trình Su Download Manager (SuDM)
 
-Chốt ngày 29/12/2026, lấy mã nguồn 0.2.14 làm mốc. Đến 31/12/2026 đã phát hành 0.3.2 và chuẩn bị 0.3.3 trên Windows x64. Các mục chưa đánh dấu cần thử thêm trên máy thật.
+Cập nhật ngày 02/01/2027. Đã kiểm tra nâng cấp SuDM từ 0.3.6 lên 0.3.7 trên bản sao cho Windows x64. Các mục chưa đánh dấu cần thử thêm trên máy thật.
 
 Sau mỗi phiên làm việc, cập nhật trạng thái của mốc đang làm và đánh dấu các mục đã kiểm tra đạt. Ghi ngày, thay đổi thực tế, kết quả kiểm thử và phần còn lại vào [nhật ký tiến độ](PROGRESS.md). Ghi riêng việc phát hành khi đã xác nhận.
 
@@ -65,6 +65,18 @@ Người dùng dự kiến cài bản mới nhất rồi mới phản hồi. M�
 
 - [x] Mở lại hộp thoại khi có bản mới, tạm ẩn theo phiên đăng nhập Windows và cho phép mở thủ công.
 - [ ] Thử đăng xuất và khởi động lại trên máy Windows thật.
+
+## 0.3.7 · Quản lý nhóm và phục hồi hàng đợi
+
+- [x] Chọn từng dòng và tất cả kết quả lọc, tạm dừng, tiếp tục, đổi ưu tiên, gỡ nhóm và giữ tệp hoàn tất. Kiểm tra đổi bộ lọc, chặn gỡ khi còn chạy và khôi phục khi lưu lỗi.
+- [x] Tính SHA-256 trong nền, đối chiếu mã nhập, dừng tính và từ chối tệp bị thay đổi. Hiện dung lượng ổ trống ở nơi lưu.
+- [x] Tạo bản sao hàng đợi, phục hồi khi tệp chính hỏng hoặc bị thiếu, giữ bản hỏng và đổi mã ghép nối. Cảnh báo khi không cập nhật được bản sao.
+- [x] Hiện đếm ngược và lần thử lại, theo dõi kết nối Windows cho lỗi truyền tệp trực tiếp. Đã thử chuyển trạng thái mạng bằng mô phỏng.
+- [x] Thêm lối tắt thay liên kết, viền tiêu điểm và bố cục bảng hẹp. Xem ảnh dựng ở 880 × 565 và giao diện sáng 150%, thử hộp thoại tải bằng cửa sổ Windows.
+- [x] Đối chiếu gói portable, kiểm tra nâng cấp trên bản sao, kiểm thử Deno và tải HTTPS thật.
+- [x] Đổi ngôn ngữ VI/EN và lưu lựa chọn. Đã kiểm tra đồng bộ với tiện ích trong môi trường mô phỏng.
+- [x] Kiểm tra ghi Registry của phiên Windows và bốn bài dùng máy chủ cục bộ. Cả 5 bài trong `tools/test-windows.ps1` đều đạt.
+- [ ] Thử rút mạng rồi nối lại, ghép tiện ích với ứng dụng trong hồ sơ thử và xác nhận tệp sau khi khởi động lại.
 
 ## Quyết định về phạm vi
 

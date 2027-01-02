@@ -34,7 +34,10 @@ struct WindowState {
     renderer: EguiSoftwareRender,
 }
 fn native_error(e: impl std::fmt::Display) -> anyhow::Error {
-    anyhow!("Lỗi hiển thị Windows · {e}")
+    anyhow!(tr_format!(
+        "Lỗi hiển thị Windows · {e}",
+        "Windows display error · {e}"
+    ))
 }
 impl WindowState {
     fn new(events: &ActiveEventLoop, ctx: &Context, view: View) -> Result<Self> {
@@ -46,12 +49,15 @@ impl WindowState {
             .with_visible(false);
         let attributes = match view {
             View::Mini => attributes
-                .with_title("SuDM · Thu gọn")
+                .with_title(tr!("SuDM · Thu gọn", "SuDM · Compact"))
                 .with_window_level(WindowLevel::AlwaysOnTop)
                 .with_inner_size(LogicalSize::new(348., 92.))
                 .with_resizable(false),
             View::Browser => attributes
-                .with_title("SuDM · Tải xuống từ trình duyệt")
+                .with_title(tr!(
+                    "SuDM · Tải xuống từ trình duyệt",
+                    "SuDM · Browser download"
+                ))
                 .with_inner_size(LogicalSize::new(568., 490.))
                 .with_resizable(false),
             View::Main => attributes
@@ -242,8 +248,11 @@ impl Host {
         if let Some(action) = m.take_due(Instant::now()) {
             drop(m);
             if let Err(e) = shell::finish(action) {
-                self.app.manager.lock().unwrap().warning =
-                    format!("Windows không thể thực hiện «{}» · {e}", action.label());
+                self.app.manager.lock().unwrap().warning = tr_format!(
+                    "Windows không thể thực hiện «{}» · {e}",
+                    "Windows could not perform “{}” · {e}",
+                    action.label()
+                );
             }
         }
     }
@@ -273,8 +282,10 @@ impl Host {
             match Tray::install(&state.win) {
                 Ok(tray) => self.tray = Some(tray),
                 Err(e) => {
-                    self.app.manager.lock().unwrap().warning =
-                        format!("{e}. Hãy tắt tùy chọn đóng xuống khay để thoát.");
+                    self.app.manager.lock().unwrap().warning = tr_format!(
+                        "{e}. Hãy tắt tùy chọn đóng xuống khay để thoát.",
+                        "{e}. Disable Close to system tray to exit."
+                    );
                     self.show();
                     return;
                 }
@@ -295,8 +306,10 @@ impl Host {
             match BrowserDialog::new(events, self.app.manager.clone()) {
                 Ok(dialog) => self.popup = Some(dialog),
                 Err(e) => {
-                    self.app.manager.lock().unwrap().warning =
-                        format!("Không mở được hộp thoại tải · {e}");
+                    self.app.manager.lock().unwrap().warning = tr_format!(
+                        "Không mở được hộp thoại tải · {e}",
+                        "Could not open download dialog · {e}"
+                    );
                     self.app.inline_prompts = true;
                     self.show();
                     return;
@@ -430,8 +443,10 @@ impl ApplicationHandler for Host {
             if std::mem::take(&mut self.app.open_mini)
                 && let Err(e) = self.show_mini(events)
             {
-                self.app.manager.lock().unwrap().warning =
-                    format!("Không mở được cửa sổ thu gọn · {e}");
+                self.app.manager.lock().unwrap().warning = tr_format!(
+                    "Không mở được cửa sổ thu gọn · {e}",
+                    "Could not open compact window · {e}"
+                );
             }
             self.check_power();
             let (restart, focus) = {

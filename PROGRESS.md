@@ -1,5 +1,69 @@
 # Tiến độ Su Download Manager
 
+## 02/01/2027 · Mở bản thử 0.3.7 song song và kiểm tra nâng cấp từ 0.3.6
+
+- Đang có 0.3.6 ở cổng 47821. Để tránh dùng chung hàng đợi, tạo bản sao mã trong `target/preview-037` và build bằng `cargo build --manifest-path target/preview-037/Cargo.toml --release --locked --offline`. Đã mở `dist/test-037/SuDM.exe` cùng bin và extension riêng, kiểm tra cửa sổ phản hồi và GET /status có xác thực trả 200 SuDM 0.3.7 trên 127.0.0.1:47837. Deno check đạt trên worker.js của bản thử. Chưa thử từ trình duyệt thật.
+- Bản chạy song song có nhãn riêng, dùng hồ sơ `%LOCALAPPDATA%\SuDM-Preview-037`, thư mục tải mặc định SuDM-Preview-037 dưới Downloads, mã thông báo Windows và khóa khởi động riêng, tắt cập nhật tự động theo mặc định. Chỉ dùng để thử, không phát hành bản này. Khi có bản chính thức, đóng bản thử và cập nhật từ 0.3.6. Các lượt tải trong hồ sơ thử không chuyển sang hồ sơ chính.
+- Lưu ZIP nháp cũ trong `target/verify-036-037-cd13f9f9-0d8c-4573-93eb-4267b8a015dd/previous-draft.zip`. Chạy `tools/package.ps1 -Draft -Offline` trên mã dự án gốc 0.3.7 có VI/EN. SHA-256 ZIP mới trong dist/draft là `B224A5E5E5608C1C87EDA382218036CF043E5175C1CD90C5A4F3B07B902C6801`. EXE khớp target/release với SHA-256 `7C5CDA364C5E5017FBB013AD4CB17C49E1780D43DB8B9632DA8C2582B7B3949E`.
+- Đạt `cargo test --release --locked --offline packaged_update -- --ignored`. Dùng tools/install-update.ps1 không đổi so với 65b9d51, thử cài gói mới trên bản sao 24 tệp từ 0.3.6 đang chạy. EXE sau nâng cấp là 0.3.7, SHA-256 khớp 24/24 tệp với thư mục đóng gói. Chưa kiểm tra tải bản 0.3.7 qua GitHub và tự mở lại sau cài. Chưa phát hành, giữ nguyên 0.3.6 và Products.
+
+## 02/01/2027 · SuDM 0.3.7, kiểm tra lại quyền Windows
+
+- Tại `D:\Suihm\SuDM-audit-036` trên nhánh `fix/audit-036`, chạy `.\tools\test-windows.ps1` đạt 5/5 trong 0,46 giây. Đã ghi được tùy chọn ẩn hộp thoại cập nhật ở `HKCU\Software\SuDM\TestSession`. Bốn bài dùng 127.0.0.1 đều đạt, gồm ghép nối cầu nối, từ chối phản hồi HTTP 200 thiếu dữ liệu, thử lại từng trang PDF và tải ba WebP cùng một JPG. Xem `target/windows-tests.txt`. Không còn tái hiện lỗi quyền trong 5 bài này.
+- Sau khi nạp `. .\tools\env.ps1`, chạy `cargo test --release --locked --offline` đạt 94 bài, bỏ qua mặc định 22. Chạy tiếp `cargo test --release --locked --offline -- --ignored --test-threads=1 paired_bridge range_probe_must_not_publish_partial_200 retry_merged_pdf_uses_each_pages_checkpoint download_three_webp_one_jpg media_fixture history_frame_time` đạt 11/11. Tổng cộng 105 bài Rust riêng biệt đạt, 0 lỗi, 11 chưa chạy trong phiên này. Năm bài Windows đã nằm trong hai lượt trên.
+- Đạt `cargo fmt --check`, `cargo build --release --locked --offline`, Deno `check --cached-only` cho JS trong extension và tools, `run --cached-only --allow-read tools/check-ui.js` với DENO_DIR ở target/denocache. Đã thử cầu nối thật qua localhost và tiện ích mô phỏng. Chưa thử ghép nối từ Chrome/Edge thật.
+- Mã hiện tại có chuyển ngôn ngữ VI/EN. SHA-256 của `target/release/sudm.exe` là `7C5CDA364C5E5017FBB013AD4CB17C49E1780D43DB8B9632DA8C2582B7B3949E`, khác EXE trong `dist/draft` ghi ở mục trước. Giữ nguyên gói thử và Products. Trước khi dùng kết quả cho bản đóng gói mới, chạy lại `tools/package.ps1 -Draft -Offline`, kiểm tra gói và thử cập nhật. Phiên này chưa chạy lại 4 bài đo đĩa, 3 bài HTTPS, public_github_release, 2 bài native và packaged_update.
+
+## 02/01/2027 · SuDM 0.3.7, hoàn tất phần giao diện và tính năng đã duyệt, bản thử cục bộ
+
+Tiếp tục tại `D:\Suihm\SuDM-audit-036`, nhánh `fix/audit-036` trên `65b9d51`. Giữ nguyên thư mục SuDM nhánh cũ, ứng dụng đang chạy và Products. Chưa tạo tag, đẩy mã hay phát hành.
+
+### Thay đổi
+
+- Thêm ô chọn, chọn tất cả kết quả lọc, tạm dừng, tiếp tục, ưu tiên và xác nhận gỡ nhóm. Khi đổi bộ lọc, bỏ các mục bị ẩn. Chặn gỡ khi còn lượt chạy hoặc đang dừng. Chỉ dọn phần tải dở sau khi lưu thành công, giữ tệp hoàn tất.
+- Mở chi tiết tệp hoàn tất để tính SHA-256 trên luồng nền, dừng, sao chép hoặc đối chiếu mã nhập. Kiểm tra đường dẫn, dung lượng và dấu nhận dạng nếu có. Đọc dung lượng trống ngoài luồng giao diện ở hộp thoại tải và cài đặt thư mục.
+- Ghi thêm queue.bak sau khi lưu queue.json. Nếu tệp chính hỏng hoặc mất, dùng bản sao hợp lệ, giữ riêng dữ liệu hỏng, đổi mã ghép nối và tạm dừng lượt đang chạy hoặc chờ. Không khôi phục khi cả hai bản hỏng. Thử cả trường hợp không ghi được bản sao.
+- Theo dõi trạng thái Internet do Windows cung cấp cho lượt HTTP trực tiếp đang chờ thử lại vì lỗi truyền dữ liệu. Tôn trọng lịch tải, tạm dừng và Retry-After. Hiện số lần, đếm ngược, trạng thái chờ mạng, lối tắt thay liên kết cho HTTP 401, 403, 410 và viền tiêu điểm. Thu cột giờ hoàn tất khi bảng hẹp, giữ ngày giờ trong chi tiết.
+- Cập nhật README, RELEASE, ROADMAP, phiên bản EXE, Cargo, tiện ích, công cụ xem trước và cấu hình tag trong quy trình phát hành. Xem ảnh dựng từ dữ liệu mẫu trong dist/review/037.png, 037-nhom.png, 037-nho.png và 037-sang.png (150%). Ảnh 037-native_browser_dialog-popup.png và 037-native_update_dialog-main.png chụp bằng PrintWindow trên cửa sổ thật của bản kiểm thử. Số 0.3.8 trong ảnh cập nhật là giả lập.
+
+### Kiểm chứng trên mã 0.3.7
+
+- Nạp `. .\tools\env.ps1`. Đạt `cargo fmt --check`, `cargo build --release --locked --offline`, Clippy 1.100.1 trong target với `--release --locked --offline --all-targets -- -D warnings`. Deno `check --cached-only` trên JS trong extension và tools, `run --cached-only --allow-read tools/check-ui.js` đạt với DENO_DIR trỏ tới target/denocache.
+- `cargo test --release --locked --offline` đạt 92, lỗi 1, bỏ qua mặc định 22. Riêng 10 bài lọc bằng `-- review:: partial_200_is_rejected retries_yield download_times_in_table` đều đạt. Kiểm thử trực tiếp từ chối HTTP 200 có Content-Range không cần kết nối mạng.
+- `cargo test --release --locked --offline -- --ignored --test-threads=1 --skip native_ --skip large_ --skip paced_writes --skip disk_layouts --skip packaged_update` đạt 11/15. Đạt bài HTTPS tải thật 8 và 16 luồng, đổi liên kết, tải tiếp, lịch sử 5.000 dòng, kiểm tra bản phát hành công khai, HLS và media mẫu. Cargo offline chỉ áp dụng cho phụ thuộc.
+- Đạt packaged_update với ZIP mới và hai bài native_browser_dialog, native_update_dialog khi bật SUDM_PREVIEW_DIALOG=1 và SUDM_PREVIEW_UPDATE=1 trong tiến trình thử. Đã xem nội dung hai cửa sổ bằng hồ sơ riêng. Tổng cộng 106 đạt, 5 chưa đạt, 4 bài đo đĩa chưa chạy trong 115 bài Rust.
+- Đạt `tools/package.ps1 -Draft -Offline`, `tools/test-update.ps1 -Draft` đủ 5 tình huống. Kiểm tra 24/24 tệp theo SHA-256 giữa ZIP và thư mục, EXE khớp target/release, manifest và EXE đều 0.3.7. ZIP `dist/draft/SuDM-Windows-x64.zip` có SHA-256 `04BDB7FFE85354D2C260F53967A9B64977B5DD6C5F6931D32D2C428A38DAE7A1`. EXE `dist/draft/SuDM/SuDM.exe` có SHA-256 `8D7E29B6930DA4E17E0EDBEC30285B78934A592A59EBA24FAB2BA896EAE05486`.
+
+### Kiểm tra tiếp
+
+Sau khi người dùng cập nhật quyền, chạy riêng 5 bài bên dưới vẫn chưa đạt. Phiên này từ chối tự động yêu cầu chạy ngoài sandbox do sandbox_approval=false. Khi quyền localhost và ghi khóa thử HKCU\Software\SuDM\TestSession có hiệu lực, chạy lại từ thư mục dự án.
+
+```powershell
+. .\tools\env.ps1
+cargo test --release --locked --offline -- --include-ignored --test-threads=1 --nocapture update_dialog_and_toast_activation paired_bridge range_probe_must_not_publish_partial_200 retry_merged_pdf_uses_each_pages_checkpoint download_three_webp_one_jpg
+```
+
+- update_dialog_and_toast_activation không lưu được tùy chọn ẩn hộp thoại. Đã thấy Windows trả Access denied (5) khi thử ghi Registry. paired_bridge và retry_merged_pdf_uses_each_pages_checkpoint báo lỗi socket 10013 khi kết nối localhost. range_probe_must_not_publish_partial_200 hết thời gian chờ yêu cầu, download_three_webp_one_jpg vẫn ở trạng thái Queued sau 20 giây. Hai bài cuối cũng dùng máy chủ cục bộ, cần xác minh lại nguyên nhân khi có kết nối.
+- Chưa thử mất mạng vật lý, mất điện, đầy ổ thật, ngủ hay tắt máy, ghép nối xuyên suốt trên trình duyệt thật hoặc chạy EXE portable trên hồ sơ đang dùng. Chưa chạy paced_writes, disk_layouts, large_ranges và large_direct. Giữ bản thử trong dist/draft.
+
+## 02/01/2027 · Rà soát và sửa lỗi trên nền 0.3.6, chưa phát hành
+
+- Nhánh `fix/audit-036` trong `D:\Suihm\SuDM-audit-036` từ main `65b9d51`, khớp bản đang chạy. Giữ nguyên thư mục SuDM ở nhánh nháp 0.3.0, ứng dụng đang dùng và Products. Không đẩy lên mạng.
+- Đã tái hiện việc ghép lẫn hai phiên bản cùng dung lượng khi thiếu mốc xác minh và việc coi 2 byte đầu của tệp 4.096 byte là toàn bộ tệp khi máy chủ trả HTTP 200 kèm Content-Range. Nay dùng một phần khi thiếu ETag mạnh hoặc Last-Modified hợp lệ, kiểm tra phản hồi mâu thuẫn và từ chối Content-Range lặp. Tiện ích phân biệt phản hồi hợp lệ cho tệp một byte với phạm vi sai và để trình duyệt xử lý nếu không xác minh được.
+- Khi lưu hàng đợi thất bại, giữ lại mã ghép nối và trạng thái kết nối, khôi phục đúng thứ tự lịch sử, không cho tác vụ vừa bấm tiếp tục tự chạy. Tạm dừng vẫn có hiệu lực nếu ổ đĩa không ghi được. Sửa tên dài theo UTF-16, giữ đuôi và chỗ cho hậu tố trùng, xử lý tên thiết bị Windows và lưu hai tệp trùng tên trên đường dẫn dài. Dọn 6 cảnh báo Clippy. Hộp thoại cập nhật mẫu tự tính phiên bản kế tiếp, 0.3.7 trong ảnh là số giả lập.
+- Không thay bố cục, màu, nhãn hoặc thao tác giao diện. Trong src/ui.rs chỉ bỏ tham chiếu mutable thừa. Đã gửi ảnh so sánh dựng bằng egui với dữ liệu mẫu riêng tại `dist/review/hien-tai.png` và `dist/review/de-xuat.png`. Viền Tab, nút Thay liên kết trên hàng lỗi và đếm ngược tự thử lại mới là đề xuất. Đã xem bản nhỏ 880 × 565 và giao diện sáng ở 150% mô phỏng. Khi hẹp, nên thu cột giờ hoàn tất để dành chỗ cho tên và lý do lỗi. Bảy cặp chữ/nền kiểm tra có tỷ lệ tương phản 5,69–9,80. Có thể bổ sung đối chiếu SHA-256 tệp tải với giá trị do người dùng cung cấp và thao tác theo nhóm được chọn.
+
+### Đã kiểm tra
+
+- Đạt `cargo fmt --check`, `cargo build --release --locked --offline`, `cargo clippy --release --locked --offline --all-targets -- -D warnings` và `git diff --check`. Clippy 1.100.1 dùng riêng trong target, xác minh SHA-256 theo manifest toolchain cục bộ. Đạt Deno `check --cached-only` trên các JS và `run --cached-only --allow-read tools/check-ui.js` với DENO_DIR trong target.
+- `cargo test --release --locked --offline` đạt 85, bỏ qua mặc định 22. Chạy thêm `cargo test --release --locked --offline -- --ignored --test-threads=1 --skip native_ --skip large_ --skip paced_writes --skip disk_layouts` đạt 16 gồm localhost, HTTPS 8 và 16 luồng, thay liên kết, tải tiếp, kiểm tra SHA-256, media tự tạo, PDF, 5.000 dòng và cập nhật bằng bản sao. Các bài HTTPS này dùng mạng thật dù Cargo lấy phụ thuộc offline.
+- Hai bài native_browser_dialog và native_update_dialog đạt khi bật biến môi trường xem trước tương ứng. Đã chụp cửa sổ thật của bản kiểm thử bằng PrintWindow, dùng hồ sơ mẫu. Tổng 103/107 bài Rust đã chạy, không lỗi. Đã nạp extension trong Edge headless với hồ sơ tạm, kiểm tra popup chưa ghép nối, bật tắt phần cài đặt và mã không hợp lệ. Lần chụp đầu còn chờ kết nối, đã kiểm tra lại khi popup tải xong. Ảnh trong dist/review.
+- `tools/package.ps1 -Draft -Offline` và 5 trường hợp `tools/test-update.ps1 -Draft` đạt. Đã so SHA-256 đủ 24/24 tệp trong ZIP với thư mục, đối chiếu EXE với target/release và manifest 0.3.6. Gói thử `dist/draft/SuDM-Windows-x64.zip` có SHA-256 `EF78A020A9351FA98636AACA390943266E3F7C9D4177FDC467C25F4146C9D3D9`. EXE `BE975C17681A0BBF05889FB7BA68D2D46DC1D16CAFEF441953B6F0BBD371FEC4`.
+
+### Còn lại
+
+- Chưa chạy 4 bài đo đĩa paced_writes, disk_layouts, large_ranges và large_direct. Chưa mở EXE portable trên hồ sơ đang dùng, ghép trình duyệt với ứng dụng thật để tải xuyên suốt, thử mất điện, làm đầy ổ thật, ngủ hoặc tắt máy. Tiếp tục ở nhánh fix/audit-036, dùng hồ sơ Windows thử riêng để ghép nối, xác nhận lưu tệp và kiểm tra sau khởi động lại. Chờ phản hồi ảnh demo trước khi đổi giao diện.
+
 ## 31/12/2026 · Chuẩn bị phát hành v0.3.6
 
 - Bản vá cho thao tác mở lại SuDM từ khay hệ thống. GitHub đang ở v0.3.5, main tại ca2460d. Đồng bộ phiên bản 0.3.6 cho EXE, tiện ích, ghi chú, tài liệu và GitHub Actions. Tag v0.3.6 kích hoạt kiểm thử đầy đủ trên Windows, đóng gói và xác minh SHA-256 trước khi công bố.

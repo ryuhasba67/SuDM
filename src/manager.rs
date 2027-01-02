@@ -19,6 +19,7 @@ mod collision;
 #[cfg(test)]
 pub(crate) use collision::ask;
 mod files;
+mod history;
 mod timing;
 pub(crate) use timing::{Daily, Finish, Power};
 mod speed;
@@ -111,6 +112,10 @@ pub struct Job {
     pub retries: usize,
     #[serde(skip)]
     pub retry_at: Option<Instant>,
+    #[serde(skip)]
+    network_retry: bool,
+    #[serde(skip)]
+    pub waiting_network: bool,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file_stamp: Option<files::Stamp>,
@@ -181,9 +186,17 @@ impl Job {
             && self.source_urls().any(|u| u == url)
     }
     fn failure(&mut self, error: anyhow::Error, now: Instant) {
+        self.waiting_network = false;
+        self.network_retry = false;
         if !self.media
             && let Some(delay) = crate::direct::retry_delay(&error, self.retries)
         {
+            self.network_retry = self.local_file.is_none()
+                && self.browser.is_none()
+                && crate::direct::quick_retry(&error)
+                && parse_url(self.replacement.as_deref().unwrap_or(&self.url)).is_ok_and(|url| {
+                    !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+                });
             self.retries += 1;
             self.retry_at = Some(now + delay);
             self.status = Queued;
@@ -196,7 +209,9 @@ impl Job {
         }
     }
     fn ready(&self, now: Instant) -> bool {
-        self.status == Queued && self.retry_at.is_none_or(|time| time <= now)
+        self.status == Queued
+            && !self.waiting_network
+            && self.retry_at.is_none_or(|time| time <= now)
     }
     pub(crate) fn start_timer(&mut self, now: Instant) {
         self.started.get_or_insert(now);
@@ -254,7 +269,10 @@ impl Job {
             .join(format!(".sudm-{}", self.id))
     }
     pub fn check(&self) -> Result<()> {
-        ensure!(!self.stop.load(Ordering::Relaxed), "Đã tạm dừng");
+        ensure!(
+            !self.stop.load(Ordering::Relaxed),
+            tr!("Đã tạm dừng", "Paused")
+        );
         Ok(())
     }
 }
@@ -270,6 +288,8 @@ pub struct Settings {
     pub quality: u32,
     #[serde(default = "enabled")]
     pub prefer_unmarked: bool,
+    #[serde(default)]
+    pub english: bool,
     pub light: bool,
     #[serde(default = "category::defaults")]
     pub categories: Vec<Category>,
@@ -305,11 +325,14 @@ impl Settings {
         ensure!(
             self.folder.is_absolute()
                 && (self.temp.as_os_str().is_empty() || self.temp.is_absolute()),
-            "Thư mục tải và thư mục tạm cần đường dẫn đầy đủ."
+            tr!(
+                "Thư mục tải và thư mục tạm cần đường dẫn đầy đủ.",
+                "Use full paths for the download and temporary folders."
+            )
         );
         ensure!(
             (1..=16).contains(&self.lanes) && (1..=6).contains(&self.parallel),
-            "Cấu hình tải không hợp lệ"
+            tr!("Cấu hình tải không hợp lệ", "Invalid download settings")
         );
         for (i, c) in self.categories.iter().enumerate() {
             c.validate()?;
@@ -317,7 +340,7 @@ impl Settings {
                 !self.categories[..i]
                     .iter()
                     .any(|v| v.name.to_lowercase() == c.name.to_lowercase()),
-                "Tên danh mục bị trùng."
+                tr!("Tên danh mục bị trùng.", "Duplicate category name.")
             );
         }
         Ok(())
@@ -435,7 +458,7 @@ impl Input {
             .map(|url| self.preview(&url))
             .unwrap_or_else(|_| {
                 if self.filename.is_empty() {
-                    "Tệp chưa có tên".into()
+                    tr!("Tệp chưa có tên", "Missing file name").into()
                 } else {
                     clean_name(&self.filename)
                 }
@@ -515,15 +538,18 @@ impl Input {
 pub fn parse_url(s: &str) -> Result<Url> {
     ensure!(
         s.len() <= 16384 && !s.chars().any(char::is_control),
-        "Liên kết không hợp lệ"
+        tr!("Liên kết không hợp lệ", "Invalid link")
     );
-    let mut url = Url::parse(s).context("Liên kết không hợp lệ")?;
+    let mut url = Url::parse(s).context(tr!("Liên kết không hợp lệ", "Invalid link"))?;
     ensure!(
         matches!(url.scheme(), "http" | "https")
             && url.has_host()
             && url.username().is_empty()
             && url.password().is_none(),
-        "Chỉ hỗ trợ HTTP/HTTPS không kèm tài khoản"
+        tr!(
+            "Chỉ hỗ trợ HTTP/HTTPS không kèm tài khoản",
+            "Only HTTP/HTTPS links without credentials are supported"
+        )
     );
     url.set_fragment(None);
     Ok(url)
@@ -594,19 +620,6 @@ pub fn clean_name(name: &str) -> String {
         })
         .collect();
     s = s.trim_matches(['.', ' ']).to_string();
-    if s.chars().count() > 130 {
-        // Keep the file type, including for long titles returned by CDNs.
-        let suffix = s
-            .rfind('.')
-            .map(|i| &s[i..])
-            .filter(|e| e.len() <= 16)
-            .unwrap_or("");
-        s = s
-            .chars()
-            .take(130 - suffix.chars().count())
-            .collect::<String>()
-            + suffix;
-    }
     if s.is_empty() {
         return "download".into();
     }
@@ -614,9 +627,34 @@ pub fn clean_name(name: &str) -> String {
     if matches!(
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.chars().count() == 4)
+    ) || (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.chars().count() == 4
+        && stem.ends_with([
+            '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³',
+        ])
     {
-        s.insert(0, '_')
+        s.insert(0, '_');
+    }
+    // Leave space for the largest collision suffix in a Windows path component.
+    const MAX_UNITS: usize = 255 - " (9999)".len();
+    if s.chars().count() > 130 || s.encode_utf16().count() > MAX_UNITS {
+        // Keep the file type, including for long titles returned by CDNs.
+        let suffix = s
+            .rfind('.')
+            .map(|i| &s[i..])
+            .filter(|e| e.len() <= 16)
+            .unwrap_or("");
+        let mut units = suffix.encode_utf16().count();
+        s = s
+            .chars()
+            .take(130 - suffix.chars().count())
+            .take_while(|ch| {
+                units += ch.len_utf16();
+                units <= MAX_UNITS
+            })
+            .collect::<String>()
+            + suffix;
+        s.truncate(s.trim_end_matches(['.', ' ']).len());
     }
     s
 }
@@ -667,8 +705,15 @@ fn retries_yield_slots_and_respect_pause() -> Result<()> {
     q.jobs[0].failure(timeout(), now);
     assert!(!q.jobs[0].ready(now));
     assert!(q.jobs[0].ready(now + Duration::from_secs(3)));
+    q.network_changed(Some(false));
+    assert!(!q.jobs[0].ready(now + Duration::from_secs(3600)));
+    q.network_changed(Some(true));
+    assert!(q.jobs[0].ready(now));
+    q.jobs[0].failure(timeout(), now);
+    q.network_changed(Some(false));
     assert_eq!(q.active(), 0);
     q.action("pause", &id)?;
+    q.network_changed(Some(true));
     assert!(!q.jobs[0].ready(now + Duration::from_secs(300)));
     assert!(q.recover(&id, Some("file:///oops"), None).is_err());
     q.action("resume", &id)?;
@@ -684,11 +729,22 @@ fn retries_yield_slots_and_respect_pause() -> Result<()> {
 }
 
 impl Manager {
+    fn network_changed(&mut self, online: Option<bool>) {
+        for j in &mut self.jobs {
+            // Only transport failures may bypass the backoff, never Retry-After.
+            if j.status == Queued && j.network_retry && j.retry_at.is_some() {
+                if j.waiting_network && online == Some(true) {
+                    j.retry_at = None;
+                }
+                j.waiting_network = online == Some(false);
+            }
+        }
+    }
     // Only queue a proposal here. Network checks and large copies run on a worker.
     pub fn recover(&mut self, id: &str, link: Option<&str>, folder: Option<PathBuf>) -> Result<()> {
         ensure!(
             !self.closing && link.is_some() != folder.is_some(),
-            "Không thể sửa lượt tải"
+            tr!("Không thể sửa lượt tải", "Cannot edit this download")
         );
         let url = link
             .map(|s| parse_url(s.trim()).map(String::from))
@@ -699,26 +755,29 @@ impl Manager {
                     .jobs
                     .iter()
                     .any(|j| j.id != id && j.status != Done && j.source_urls().any(|u| u == url)),
-                "Liên kết đã có trong hàng đợi"
+                tr!("Liên kết đã có trong hàng đợi", "Link already queued")
             );
         }
         let i = self
             .jobs
             .iter()
             .position(|j| j.id == id)
-            .context("Không tìm thấy lượt tải")?;
+            .context(tr!("Không tìm thấy lượt tải", "Download not found"))?;
         let old = self.jobs[i].clone();
         ensure!(
             matches!(old.status, Paused | Error),
-            "Hãy tạm dừng trước khi sửa"
+            tr!("Hãy tạm dừng trước khi sửa", "Pause before editing")
         );
         ensure!(
             url.is_none() || (!old.media && old.local_file.is_none() && old.pages.is_empty()),
-            "Chỉ thay liên kết tải tệp trực tiếp"
+            tr!(
+                "Chỉ thay liên kết tải tệp trực tiếp",
+                "Only direct file links can be replaced"
+            )
         );
         ensure!(
             folder.as_ref().is_none_or(|p| p.is_absolute()),
-            "Chọn thư mục đầy đủ"
+            tr!("Chọn thư mục đầy đủ", "Choose a full folder path")
         );
         let job = &mut self.jobs[i];
         job.replacement = url;
@@ -739,10 +798,13 @@ impl Manager {
             .jobs
             .iter()
             .position(|j| j.id == changed.id)
-            .context("Lượt tải đã bị gỡ")?;
+            .context(tr!("Lượt tải đã bị gỡ", "Download removed"))?;
         let old = self.jobs[i].clone();
         old.check()?;
-        ensure!(old.status == Running, "Lượt tải đã dừng");
+        ensure!(
+            old.status == Running,
+            tr!("Lượt tải đã dừng", "Download stopped")
+        );
         let live = &mut self.jobs[i];
         live.url.clone_from(&changed.url);
         if live.browser.as_ref().is_some_and(|s| s.url != live.url) {
@@ -766,17 +828,21 @@ impl Manager {
     }
 
     pub fn load(path: PathBuf) -> Result<Shared> {
-        let existing = path.exists();
-        let mut m = if path.exists() {
-            serde_json::from_slice::<Self>(&fs::read(&path)?)
-                .context("Không đọc được lịch sử tải")?
+        let history = Self::read_history(&path)?;
+        let existing = history.is_some();
+        let restored = history.as_ref().is_some_and(|(_, restored)| *restored);
+        let mut m = if let Some((queue, _)) = history {
+            queue
         } else {
             let folder = directories::UserDirs::new()
                 .and_then(|u| u.download_dir().map(Path::to_owned))
                 .or_else(|| {
                     std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads"))
                 })
-                .context("Không tìm thấy thư mục tải xuống")?;
+                .context(tr!(
+                    "Không tìm thấy thư mục tải xuống",
+                    "Downloads folder not found"
+                ))?;
             Self {
                 recent_folders: vec![],
                 sessions: Default::default(),
@@ -805,6 +871,7 @@ impl Manager {
                     parallel: 3,
                     quality: 0,
                     prefer_unmarked: true,
+                    english: false,
                     light: false,
                     categories: category::defaults(),
                     automatic: true,
@@ -821,15 +888,16 @@ impl Manager {
             }
         };
         m.path = path;
-        if let Some(daily) = m.settings.daily {
-            daily.validate()?;
-        }
+        crate::language::set(m.settings.english);
         m.warning.clear();
-        if existing && m.settings.check_updates && m.last_version != crate::update::VERSION {
-            m.warning = format!(
+        if restored {
+            m.warning = tr!("Đã khôi phục hàng đợi từ bản sao. Kiểm tra các lượt tạm dừng và ghép nối lại tiện ích.", "Queue restored from backup. Review paused downloads and pair the extension again.").into();
+        } else if existing && m.settings.check_updates && m.last_version != crate::update::VERSION {
+            m.warning = tr_format!(
                 "Đã cập nhật SuDM lên {}\n{}\nTải lại tiện ích và làm mới các tab đang mở.",
+                "SuDM updated to {}\n{}\nReload the extension and refresh open tabs.",
                 crate::update::VERSION,
-                crate::update::summary(crate::update::NOTES)
+                crate::update::summary(crate::update::local_notes())
             );
         }
         m.last_version = crate::update::VERSION.into();
@@ -837,9 +905,8 @@ impl Manager {
         for j in &mut m.jobs {
             j.global = m.global.clone();
             j.local.set(u64::from(j.limit_kib) * 1024);
-            ensure!(Uuid::parse_str(&j.id).is_ok(), "ID lỗi");
             if matches!(j.status, Running | Pausing | Queued) {
-                j.status = if j.timed_stop && m.settings.daily.is_some() {
+                j.status = if !restored && j.timed_stop && m.settings.daily.is_some() {
                     Queued
                 } else {
                     Paused
@@ -853,12 +920,6 @@ impl Manager {
         m.save()?;
         Ok(Arc::new(Mutex::new(m)))
     }
-    pub fn save(&self) -> Result<()> {
-        let temp = self.path.with_extension("tmp");
-        fs::write(&temp, serde_json::to_vec(self)?)?;
-        fs::rename(temp, &self.path)?;
-        Ok(())
-    }
     pub fn lock_path(&self) -> PathBuf {
         self.path.with_file_name("app.lock")
     }
@@ -869,7 +930,7 @@ impl Manager {
         let waiting: usize = self.prompts.iter().map(Vec::len).sum();
         ensure!(
             !self.closing && !inputs.is_empty() && waiting + inputs.len() <= 128,
-            "SuDM đang bận"
+            tr!("SuDM đang bận", "SuDM is busy")
         );
         let batch = inputs.len() > 1;
         for input in &mut inputs {
@@ -877,7 +938,11 @@ impl Manager {
                 Ok(url) => url,
                 Err(e) if batch => {
                     input.issue = if input.url.is_empty() {
-                        "Không tìm thấy nguồn tải hợp lệ".into()
+                        tr!(
+                            "Không tìm thấy nguồn tải hợp lệ",
+                            "No valid download source"
+                        )
+                        .into()
                     } else {
                         e.to_string()
                     };
@@ -896,8 +961,11 @@ impl Manager {
                     p.url == input.url && p.media(&url) == media && p.output == input.output
                 })
             {
-                ensure!(batch, "Liên kết đã có trong SuDM");
-                input.issue = "Liên kết đã có trong SuDM".into();
+                ensure!(
+                    batch,
+                    tr!("Liên kết đã có trong SuDM", "Link already in SuDM")
+                );
+                input.issue = tr!("Liên kết đã có trong SuDM", "Link already in SuDM").into();
             }
         }
         self.cancel_power();
@@ -909,11 +977,17 @@ impl Manager {
         s.validate()?;
         ensure!(
             self.streams.is_empty() || s.limit_kib == self.settings.limit_kib,
-            "Hãy tạm dừng các lượt tải qua yt-dlp trước khi đổi giới hạn chung."
+            tr!(
+                "Hãy tạm dừng các lượt tải qua yt-dlp trước khi đổi giới hạn chung.",
+                "Pause yt-dlp downloads before changing the global limit."
+            )
         );
         ensure!(
             self.streams.is_empty() || s.limit_kib == 0 || s.parallel == self.settings.parallel,
-            "Hãy tạm dừng các lượt tải qua yt-dlp trước khi chia lại băng thông cho số tệp song song mới."
+            tr!(
+                "Hãy tạm dừng các lượt tải qua yt-dlp trước khi chia lại băng thông cho số tệp song song mới.",
+                "Pause yt-dlp downloads before redistributing bandwidth across parallel downloads."
+            )
         );
         let changed = self.settings.startup != s.startup;
         if changed {
@@ -927,6 +1001,7 @@ impl Manager {
             }
             return Err(e);
         }
+        crate::language::set(self.settings.english);
         self.refresh_limit();
         Ok(())
     }
@@ -949,8 +1024,11 @@ impl Manager {
     }
     pub fn add_batch(&mut self, inputs: Vec<Input>, choice: Option<usize>) -> Result<Vec<String>> {
         let count = inputs.len();
-        ensure!((1..=128).contains(&count), "Chọn từ 1 đến 128 tệp");
-        ensure!(!self.closing, "SuDM đang đóng");
+        ensure!(
+            (1..=128).contains(&count),
+            tr!("Chọn từ 1 đến 128 tệp", "Select 1 to 128 files")
+        );
+        ensure!(!self.closing, tr!("SuDM đang đóng", "SuDM is closing"));
         let before = self.jobs.len();
         let mut errors = Vec::new();
         let history = self.recent_folders.clone();
@@ -1003,13 +1081,16 @@ impl Manager {
         let (url, media, auto_mode) = if let Some(path) = &input.local_file {
             ensure!(
                 path.is_absolute() && input.convert.needed(&input.filename),
-                "Tệp cục bộ phải có định dạng đích khác."
+                tr!(
+                    "Tệp cục bộ phải có định dạng đích khác.",
+                    "Local files require a different output format."
+                )
             );
             ensure!(
                 !self.jobs.iter().any(|j| j.status != Done
                     && j.local_sources()
                         .any(|p| p.as_os_str().eq_ignore_ascii_case(path.as_os_str()))),
-                "Tệp đã có trong hàng đợi"
+                tr!("Tệp đã có trong hàng đợi", "File already queued")
             );
             (String::new(), false, false)
         } else {
@@ -1020,7 +1101,7 @@ impl Manager {
                     .jobs
                     .iter()
                     .any(|j| j.conflicts(url.as_str(), media, input.output)),
-                "Liên kết đã có trong hàng đợi"
+                tr!("Liên kết đã có trong hàng đợi", "Link already queued")
             );
             (url.to_string(), media, input.allow_page_fallback(&url))
         };
@@ -1029,19 +1110,31 @@ impl Manager {
                 || input
                     .group()
                     .is_some_and(|g| g.choices().contains(&input.convert)),
-            "Định dạng không phù hợp với nguồn"
+            tr!(
+                "Định dạng không phù hợp với nguồn",
+                "Format incompatible with source"
+            )
         );
         let name = input.destination_name();
         if let Some(custom) = &input.custom_name {
             ensure!(
                 !custom.is_empty() && custom == &clean_name(custom),
-                "Tên tệp không hợp lệ. Kiểm tra tên, ký tự đặc biệt và độ dài (tối đa 130 ký tự)."
+                tr!(
+                    "Tên tệp không hợp lệ. Kiểm tra tên, ký tự đặc biệt và độ dài (tối đa 130 ký tự).",
+                    "Invalid file name. Check special characters and length (up to 130 characters)."
+                )
             );
         }
         // None = use the preference. 0 = root. 1.. = a category selected for this job.
         let s = &self.settings;
         let base = input.custom_folder.as_ref().unwrap_or(&s.folder);
-        ensure!(base.is_absolute(), "Cần chọn đường dẫn thư mục đầy đủ.");
+        ensure!(
+            base.is_absolute(),
+            tr!(
+                "Cần chọn đường dẫn thư mục đầy đủ.",
+                "Select an absolute folder path."
+            )
+        );
         let route = (choice.is_none() && s.automatic).then(|| Route {
             base: base.clone(),
             fixed_folder: input.custom_folder.is_some(),
@@ -1050,7 +1143,10 @@ impl Manager {
         let (folder, category) = if let Some(route) = &route {
             route.resolve(url.as_str(), &name)
         } else if let Some(i) = choice.filter(|&i| i > 0) {
-            let c = s.categories.get(i - 1).context("Danh mục đã bị xóa")?;
+            let c = s
+                .categories
+                .get(i - 1)
+                .context(tr!("Danh mục đã bị xóa", "Category deleted"))?;
             (s.folder.join(&c.folder), c.name.clone())
         } else {
             (s.folder.clone(), String::new())
@@ -1081,6 +1177,8 @@ impl Manager {
                 relocate: None,
                 retries: 0,
                 retry_at: None,
+                network_retry: false,
+                waiting_network: false,
                 name,
                 suggested_name: parse_url(&input.url).ok().and_then(|u| input.suggested(&u)),
                 custom_name: if input.convert == Target::Merge {
@@ -1156,33 +1254,48 @@ impl Manager {
             || self.jobs.iter().any(|j| j.status == Queued)
     }
     pub fn action(&mut self, action: &str, id: &str) -> Result<()> {
-        if matches!(action, "pause" | "resume") {
-            self.cancel_power();
-        }
         if action == "rotate" {
+            let old = std::mem::replace(&mut self.token, Uuid::new_v4().simple().to_string());
+            if let Err(e) = self.save() {
+                self.token = old;
+                return Err(e);
+            }
             self.sessions.clear();
             self.extension_version = None;
-            self.token = Uuid::new_v4().simple().to_string()
+            return Ok(());
         }
         if action == "clear" {
-            self.cancel_power();
-            self.jobs.retain(|j| j.status != Done)
+            self.detach(|j| j.status == Done)?;
+            return Ok(());
         }
-        for j in &mut self.jobs {
-            if !id.is_empty() && j.id != id {
+        self.control(action, |j| id.is_empty() || j.id == id)
+    }
+    pub(super) fn control(&mut self, action: &str, selected: impl Fn(&Job) -> bool) -> Result<()> {
+        self.cancel_power();
+        let mut resumed = Vec::new();
+        for (index, j) in self.jobs.iter_mut().enumerate() {
+            if !selected(j) {
                 continue;
             }
             match (action, &j.status) {
                 ("pause", Running | Pausing) => j.stop_download(false),
                 ("pause", Queued) => {
                     j.timed_stop = false;
+                    j.waiting_network = false;
+                    j.network_retry = false;
                     j.retry_at = None;
                     j.replacement = None;
                     j.relocate = None;
                     j.status = Paused;
                 }
                 ("resume", Paused | Error) if !self.closing => {
-                    j.error.clear();
+                    resumed.push((
+                        index,
+                        j.status.clone(),
+                        std::mem::take(&mut j.error),
+                        j.retries,
+                        j.retry_at,
+                    ));
                     j.retries = 0;
                     j.retry_at = None;
                     j.status = Queued
@@ -1190,7 +1303,17 @@ impl Manager {
                 _ => {}
             }
         }
-        self.save()
+        if let Err(error) = self.save() {
+            // Do not let the scheduler start a resume that failed to persist.
+            // A pause must still stop active workers even if the disk is full.
+            for (index, status, message, retries, retry_at) in resumed {
+                let job = &mut self.jobs[index];
+                (job.status, job.error, job.retries, job.retry_at) =
+                    (status, message, retries, retry_at);
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 }
 pub fn update(m: &Shared, j: &Job, f: impl FnOnce(&mut Job)) {
@@ -1202,6 +1325,7 @@ pub fn schedule(shared: Shared) {
     thread::spawn(move || {
         let notifications = crate::notice::start(shared.clone());
         let mut awake = false;
+        let mut check_network = Instant::now();
         loop {
             thread::sleep(Duration::from_millis(150));
             let mut m = shared.lock().unwrap();
@@ -1218,6 +1342,21 @@ pub fn schedule(shared: Shared) {
             if m.closing {
                 break;
             }
+            if Instant::now() >= check_network {
+                check_network = Instant::now() + Duration::from_secs(2);
+                if m.jobs
+                    .iter()
+                    .any(|j| j.network_retry && j.retry_at.is_some())
+                {
+                    drop(m);
+                    let connected = crate::shell::internet_available();
+                    m = shared.lock().unwrap();
+                    if m.closing {
+                        break;
+                    }
+                    m.network_changed(connected);
+                }
+            }
             crate::update::tick(&shared, &mut m, &notifications);
             let default_lanes = m.settings.lanes;
             let ipv4 = m.settings.ipv4;
@@ -1233,6 +1372,8 @@ pub fn schedule(shared: Shared) {
                 j.stop = Default::default();
                 j.timed_stop = false;
                 j.status = Running;
+                j.network_retry = false;
+                j.waiting_network = false;
                 j.error.clear();
                 j.retry_at = None;
                 j.start_timer(Instant::now());
@@ -1245,7 +1386,12 @@ pub fn schedule(shared: Shared) {
                 let notifications = notifications.clone();
                 thread::spawn(move || {
                     let result = std::panic::catch_unwind(|| run(&shared, &j, lanes))
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Tác vụ bị gián đoạn")));
+                        .unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!(tr!(
+                                "Tác vụ bị gián đoạn",
+                                "Task interrupted"
+                            )))
+                        });
                     let ended = Instant::now();
                     let completed_at = result.is_ok().then(Completion::now);
                     let mut m = shared.lock().unwrap();
@@ -1293,7 +1439,11 @@ pub fn schedule(shared: Shared) {
                             .send(crate::notice::Notice::Download(Box::new(job)))
                             .is_err()
                     {
-                        shared.lock().unwrap().warning = "Không gửi được thông báo Windows.".into();
+                        shared.lock().unwrap().warning = tr!(
+                            "Không gửi được thông báo Windows.",
+                            "Could not send Windows notification."
+                        )
+                        .into();
                     }
                 });
             }
@@ -1305,12 +1455,15 @@ pub(crate) fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, Pat
     if let Some(folder) = current.relocate.take() {
         crate::direct::relocate(m, &mut current, folder)?;
     }
-    fs::create_dir_all(current.work()).context("Không tạo được thư mục tải")?;
+    fs::create_dir_all(current.work()).context(tr!(
+        "Không tạo được thư mục tải",
+        "Could not create download folder"
+    ))?;
     let (file, name) = if let Some(path) = &current.local_file {
         (
             path.clone(),
             path.file_name()
-                .context("Tên tệp không hợp lệ")?
+                .context(tr!("Tên tệp không hợp lệ", "Invalid file name"))?
                 .to_string_lossy()
                 .into_owned(),
         )
@@ -1344,7 +1497,7 @@ pub(crate) fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, Pat
             .iter()
             .find(|x| x.id == j.id)
             .cloned()
-            .context("Không tìm thấy lượt tải")?;
+            .context(tr!("Không tìm thấy lượt tải", "Download not found"))?;
     }
     let j = &current;
     let choose = |path: &Path, alt: &str, replace| {
@@ -1357,7 +1510,10 @@ pub(crate) fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, Pat
         collision::ask(m, j, path, alt, replace)
     };
     if !j.convert.needed(&name) {
-        ensure!(j.local_file.is_none(), "Tệp đã đúng định dạng.");
+        ensure!(
+            j.local_file.is_none(),
+            tr!("Tệp đã đúng định dạng.", "File already in target format.")
+        );
         if j.convert != Target::Keep {
             update(m, j, |x| x.source_ext = convert::extension(&name));
         }
@@ -1374,15 +1530,20 @@ pub(crate) fn run(m: &Shared, j: &Job, lanes: usize) -> Result<(String, u64, Pat
             part.suggested_name = Some(page.name.clone());
             part.scratch = Some(j.work().join(i.to_string()));
             fs::create_dir_all(part.work())?;
-            crate::direct::download(m, &part, lanes)
-                .with_context(|| format!("Không tải được ảnh thứ {}", i + 2))?
+            crate::direct::download(m, &part, lanes).with_context(|| {
+                tr_format!(
+                    "Không tải được ảnh thứ {}",
+                    "Could not download image {}",
+                    i + 2
+                )
+            })?
         };
         files.push(item);
     }
     let dir = j.work().join(Uuid::new_v4().to_string());
     fs::create_dir(&dir)?;
     let result = convert::run(m, j, &files, &dir)
-        .context("Không đổi được định dạng")
+        .context(tr!("Không đổi được định dạng", "Conversion failed"))
         .and_then(|output| {
             j.check()?;
             finish(j, output, &name, &choose)
@@ -1404,7 +1565,10 @@ pub(crate) fn finish(
         .as_ref()
         .map(|route| route.resolve(&j.url, &name))
         .unwrap_or_else(|| (j.folder.clone(), j.category.clone()));
-    fs::create_dir_all(&folder).context("Không tạo được thư mục đích")?;
+    fs::create_dir_all(&folder).context(tr!(
+        "Không tạo được thư mục đích",
+        "Could not create destination folder"
+    ))?;
     let len = file.metadata()?.len();
     let name = match publish(&file, &folder, &name, choose) {
         Ok(n) => n,
@@ -1413,7 +1577,7 @@ pub(crate) fn finish(
                 .is_some_and(|e| e.raw_os_error() == Some(17)) =>
         {
             // ERROR_NOT_SAME_DEVICE. Never expose an incomplete file under its final name.
-            crate::space::require(&folder, len, "Ổ lưu")?;
+            crate::space::require(&folder, len, tr!("Ổ lưu", "Destination drive"))?;
             let part = folder.join(format!(".sudm-{}.tmp", Uuid::new_v4()));
             let mut out = fs::File::create_new(&part)?;
             let result = (|| -> Result<String> {
@@ -1426,7 +1590,10 @@ pub(crate) fn finish(
                     }
                 }
                 out.sync_all()?;
-                ensure!(out.metadata()?.len() == len, "Sao chép chưa đầy đủ");
+                ensure!(
+                    out.metadata()?.len() == len,
+                    tr!("Sao chép chưa đầy đủ", "Incomplete copy")
+                );
                 drop(out);
                 publish(&part, &folder, &name, choose)
             })();

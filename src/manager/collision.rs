@@ -68,21 +68,33 @@ pub(crate) fn ask(
             Err(mpsc::RecvTimeoutError::Timeout) if j.check().is_ok() => continue,
             _ => {
                 m.lock().unwrap().collisions.retain(|c| c.id != id);
-                bail!("Đã dừng lưu tệp")
+                bail!(tr!("Đã dừng lưu tệp", "Save canceled"))
             }
         }
     }
 }
 
 fn move_file(src: &Path, dest: &Path, replace: bool) -> io::Result<()> {
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    // MoveFileExW needs an extended path beyond MAX_PATH. Resolve only the
+    // parent so the destination can be new and the final entry is never followed.
+    let wide = |p: &Path| -> io::Result<Vec<u16>> {
+        let encode = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let path = encode(p);
+        if path.len() > 260
+            && let (Some(parent), Some(name)) = (p.parent(), p.file_name())
+        {
+            return Ok(encode(&parent.canonicalize()?.join(name)));
+        }
+        Ok(path)
+    };
     let flags = if replace {
         MOVEFILE_REPLACE_EXISTING
     } else {
         0
     };
     // No COPY_ALLOWED. Stage a cross-volume copy beside the destination before publishing.
-    if unsafe { MoveFileExW(wide(src).as_ptr(), wide(dest).as_ptr(), flags) } == 0 {
+    let (src, dest) = (wide(src)?, wide(dest)?);
+    if unsafe { MoveFileExW(src.as_ptr(), dest.as_ptr(), flags) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -122,9 +134,10 @@ pub(crate) fn publish(
                     Err(e) => return Err(e.into()),
                 }
                 if choose(&dest, &candidate, original.is_some())? == Decision::Replace {
-                    let old = original.context(
+                    let old = original.context(tr!(
                         "Không thể ghi đè thư mục, liên kết hoặc tệp không xác minh được.",
-                    )?;
+                        "Cannot overwrite a folder, link or unverified file."
+                    ))?;
                     // Another job or program might have changed the target while the dialog was open.
                     if files::stamp(&dest).ok().as_ref() != Some(&old) {
                         continue 'retry;
@@ -140,6 +153,9 @@ pub(crate) fn publish(
                 Err(e) => return Err(e.into()),
             }
         }
-        bail!("Quá nhiều tệp trùng tên")
+        bail!(tr!(
+            "Quá nhiều tệp trùng tên",
+            "Too many files with the same name"
+        ))
     }
 }

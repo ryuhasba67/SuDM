@@ -16,27 +16,39 @@ pub(super) struct Options {
 }
 fn rate(ui: &mut Ui, limit: &mut u32) {
     ui.add(DragValue::new(limit).range(0..=1_048_576).suffix(" KiB/s"))
-        .on_hover_text("Bấm để nhập tốc độ. Đặt 0 để bỏ giới hạn.");
-    if ui.selectable_label(*limit == 0, "Không giới hạn").clicked() {
+        .on_hover_text(tr!(
+            "Bấm để nhập tốc độ. Đặt 0 để bỏ giới hạn.",
+            "Click to enter a speed. Set to 0 for no limit."
+        ));
+    if ui
+        .selectable_label(*limit == 0, tr!("Không giới hạn", "Unlimited"))
+        .clicked()
+    {
         *limit = 0;
     }
 }
 impl Options {
     pub(super) fn advanced(&mut self, ui: &mut Ui, default_lanes: usize, c: Palette) {
         let mut lanes = self.lanes.unwrap_or(default_lanes.clamp(1, 16));
-        CollapsingHeader::new("Cài đặt nâng cao")
+        CollapsingHeader::new(tr!("Cài đặt nâng cao", "Advanced settings"))
             .open(self.lanes.is_none().then_some(false))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    download_form::caption(ui, "network", "Số luồng tối đa", c);
+                    download_form::caption(
+                        ui,
+                        "network",
+                        tr!("Số luồng tối đa", "Max connections"),
+                        c,
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         for n in [16, 8, 4] {
                             ui.selectable_value(&mut lanes, n, n.to_string());
                         }
                         ui.spacing_mut().slider_width = 161.;
-                        ui.add(Slider::new(&mut lanes, 1..=16)).on_hover_text(
+                        ui.add(Slider::new(&mut lanes, 1..=16)).on_hover_text(tr!(
                             "Giới hạn cho mỗi tệp. Số luồng thực tế tùy kích thước tệp và máy chủ.",
-                        );
+                            "Per file. The actual number depends on the file size and server."
+                        ));
                     });
                 });
                 ui.add_space(4.);
@@ -46,17 +58,17 @@ impl Options {
     }
     fn fields(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.label("Ưu tiên");
+            ui.label(tr!("Ưu tiên", "Priority"));
             for (p, t) in [
-                (Priority::High, "Cao"),
-                (Priority::Normal, "Bình thường"),
-                (Priority::Low, "Thấp"),
+                (Priority::High, tr!("Cao", "High")),
+                (Priority::Normal, tr!("Bình thường", "Normal")),
+                (Priority::Low, tr!("Thấp", "Low")),
             ] {
                 ui.selectable_value(&mut self.priority, p, t);
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Tốc độ mỗi tệp");
+            ui.label(tr!("Tốc độ mỗi tệp", "Speed per file"));
             rate(ui, &mut self.limit);
         });
     }
@@ -76,31 +88,42 @@ impl Desktop {
                 lanes: j.lane_limit,
             };
         }
-        ui.collapsing("Ưu tiên và tốc độ", |ui| {
-            self.options.fields(ui);
-            if j.media {
-                hint(ui, "Tạm dừng lượt tải qua yt-dlp trước khi đổi tốc độ.", c);
-            }
-            let changed = (j.priority, j.limit_kib) != (self.options.priority, self.options.limit);
-            if ui
-                .add_enabled(changed, Button::new("Lưu thay đổi"))
-                .clicked()
-            {
-                let r = self.manager.lock().unwrap().tune(
-                    &j.id,
-                    self.options.priority,
-                    self.options.limit,
-                );
-                if self.result(r) {
-                    self.message.clear();
+        ui.collapsing(
+            tr!("Ưu tiên và tốc độ", "Priority and speed"),
+            |ui| {
+                self.options.fields(ui);
+                if j.media {
+                    hint(
+                        ui,
+                        tr!(
+                            "Tạm dừng lượt tải qua yt-dlp trước khi đổi tốc độ.",
+                            "Pause yt-dlp downloads before changing the speed."
+                        ),
+                        c,
+                    );
                 }
-            }
-        });
+                let changed =
+                    (j.priority, j.limit_kib) != (self.options.priority, self.options.limit);
+                if ui
+                    .add_enabled(changed, Button::new(tr!("Lưu thay đổi", "Save changes")))
+                    .clicked()
+                {
+                    let r = self.manager.lock().unwrap().tune(
+                        &j.id,
+                        self.options.priority,
+                        self.options.limit,
+                    );
+                    if self.result(r) {
+                        self.message.clear();
+                    }
+                }
+            },
+        );
     }
 }
 pub(super) fn global(ui: &mut Ui, limit: &mut u32, c: Palette) {
     ui.horizontal(|ui| {
-        ui.label("Tổng tốc độ tải");
+        ui.label(tr!("Tổng tốc độ tải", "Total download speed"));
         rate(ui, limit);
     });
     ui.horizontal(|ui| {
@@ -110,12 +133,18 @@ pub(super) fn global(ui: &mut Ui, limit: &mut u32, c: Palette) {
     });
     hint(
         ui,
-        "Các luồng HTTP dùng chung hạn mức. Tốc độ mới áp dụng ngay khi lưu.",
+        tr!(
+            "Các luồng HTTP dùng chung hạn mức. Tốc độ mới áp dụng ngay khi lưu.",
+            "HTTP connections share this limit. Changes take effect when saved."
+        ),
         c,
     );
     hint(
         ui,
-        "yt-dlp nhận một phần theo số lượt tải song song. Tạm dừng các lượt qua yt-dlp trước khi đổi giới hạn chung.",
+        tr!(
+            "yt-dlp nhận một phần theo số lượt tải song song. Tạm dừng các lượt qua yt-dlp trước khi đổi giới hạn chung.",
+            "yt-dlp gets a share based on the number of parallel downloads. Pause yt-dlp downloads before changing the global limit."
+        ),
         c,
     );
 }
@@ -208,15 +237,18 @@ impl Bulk {
     fn import(&mut self, path: &Path) -> Result<()> {
         let mut bytes = Vec::new();
         std::fs::File::open(path)
-            .context("Không mở được tệp TXT")?
+            .context(tr!("Không mở được tệp TXT", "Could not open the TXT file"))?
             .take(MAX_TEXT as u64 + 1)
             .read_to_end(&mut bytes)?;
         let sep = if self.text.is_empty() { "" } else { "\n" };
         ensure!(
             bytes.len() + self.text.len() + sep.len() <= MAX_TEXT,
-            "Danh sách vượt 256 KiB."
+            tr!("Danh sách vượt 256 KiB.", "The list exceeds 256 KiB.")
         );
-        let s = std::str::from_utf8(&bytes).context("Hãy lưu tệp TXT dưới dạng UTF-8.")?;
+        let s = std::str::from_utf8(&bytes).context(tr!(
+            "Hãy lưu tệp TXT dưới dạng UTF-8.",
+            "Save the TXT file as UTF-8."
+        ))?;
         self.text.push_str(sep);
         self.text.push_str(s.trim_start_matches('\u{feff}'));
         Ok(())
@@ -259,10 +291,16 @@ impl Bulk {
             .collect()
     }
     fn inputs(&self, urls: Vec<&str>, opts: &Options) -> Result<Vec<Input>> {
-        ensure!(self.text.len() <= MAX_TEXT, "Danh sách vượt 256 KiB.");
+        ensure!(
+            self.text.len() <= MAX_TEXT,
+            tr!("Danh sách vượt 256 KiB.", "The list exceeds 256 KiB.")
+        );
         ensure!(
             (1..=128).contains(&urls.len()),
-            "Cần từ 1 đến 128 liên kết mới hợp lệ."
+            tr!(
+                "Cần từ 1 đến 128 liên kết mới hợp lệ.",
+                "Enter 1 to 128 new valid links."
+            )
         );
         let prefix = self.prefix.trim();
         if self.numbered {
@@ -270,7 +308,10 @@ impl Bulk {
                 !prefix.contains('.')
                     && prefix.chars().count() <= 100
                     && (prefix.is_empty() || clean_name(prefix) == prefix),
-                "Tiền tố tối đa 100 ký tự, không có dấu chấm hoặc ký tự cấm trong tên tệp."
+                tr!(
+                    "Tiền tố tối đa 100 ký tự, không có dấu chấm hoặc ký tự cấm trong tên tệp.",
+                    "Use up to 100 characters without periods or invalid file name characters."
+                )
             );
         }
         Ok(urls
@@ -309,8 +350,11 @@ impl Bulk {
     ) -> Result<Vec<Input>> {
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label("Dán liên kết HTTP/HTTPS, mỗi dòng một liên kết");
-            if ui.button("Nhập TXT…").clicked()
+            ui.label(tr!(
+                "Dán liên kết HTTP/HTTPS, mỗi dòng một liên kết",
+                "Paste HTTP/HTTPS links, one per line"
+            ));
+            if ui.button(tr!("Nhập TXT…", "Import TXT…")).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("TXT", &["txt"])
                     .pick_file()
@@ -329,7 +373,10 @@ impl Bulk {
                     TextEdit::multiline(&mut self.text)
                         .desired_width(f32::INFINITY)
                         .desired_rows(4)
-                        .hint_text("Tối đa 128 liên kết mới · TXT UTF-8 · 256 KiB"),
+                        .hint_text(tr!(
+                            "Tối đa 128 liên kết mới · TXT UTF-8 · 256 KiB",
+                            "Up to 128 new links · UTF-8 TXT · 256 KiB"
+                        )),
                 );
                 if !self.focus_set {
                     response.request_focus();
@@ -350,22 +397,29 @@ impl Bulk {
         };
         conversion::folder(ui, manager, &mut self.folder, &default, true, c);
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.numbered, "Đánh số từ 001");
+            ui.checkbox(&mut self.numbered, tr!("Đánh số từ 001", "Number from 001"));
             if self.numbered {
                 ui.add(
                     TextEdit::singleline(&mut self.prefix)
-                        .hint_text("Tiền tố tùy chọn")
+                        .hint_text(tr!("Tiền tố tùy chọn", "Optional prefix"))
                         .char_limit(100),
                 );
             }
         });
         opts.advanced(ui, lanes, c);
-        ui.checkbox(&mut self.hold, "Xếp hàng để tải sau · Chờ bấm Tiếp tục");
+        ui.checkbox(
+            &mut self.hold,
+            tr!(
+                "Xếp hàng để tải sau · Chờ bấm Tiếp tục",
+                "Queue for later · Wait for Resume"
+            ),
+        );
         let fresh = self.fresh(&manager.lock().unwrap().jobs);
         hint(
             ui,
-            &format!(
+            &tr_format!(
                 "{} mới  ·  {} trùng  ·  {} không hợp lệ",
+                "{} new  ·  {} duplicates  ·  {} invalid",
                 fresh.len(),
                 self.duplicates + self.parsed.len() - fresh.len(),
                 self.invalid
@@ -386,7 +440,10 @@ impl Bulk {
                     self.names.insert(item.url.clone(), name.clone());
                 }
             }
-            ensure!(!self.list.invalid(), "Hãy kiểm tra tên tệp.");
+            ensure!(
+                !self.list.invalid(),
+                tr!("Hãy kiểm tra tên tệp.", "Check the file name.")
+            );
         }
         conversion::requirements(ui, &items, c);
         Ok(items)

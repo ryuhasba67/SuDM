@@ -20,6 +20,18 @@ const TRAY_INTERVAL: Duration = Duration::from_secs(60);
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const NOTES: &str = include_str!("../RELEASE.md");
 
+pub fn local_notes() -> &'static str {
+    if crate::language::english() {
+        NOTES
+            .split_once("## English")
+            .map_or(NOTES, |(_, english)| english.trim())
+    } else {
+        NOTES
+            .split_once("## English")
+            .map_or(NOTES, |(vi, _)| vi.trim())
+    }
+}
+
 #[derive(Default)]
 pub struct Updates {
     pub changes: Option<(String, String)>,
@@ -115,7 +127,10 @@ pub fn summary(notes: &str) -> String {
                 && !line.contains("://")
                 && !line.starts_with("SHA-256")
         })
-        .unwrap_or("Mở SuDM để xem thông tin bản cập nhật.")
+        .unwrap_or(tr!(
+            "Mở SuDM để xem thông tin bản cập nhật.",
+            "Open SuDM for update details."
+        ))
         .trim_start_matches(['-', '*', ' ', '•'])
         .replace(['*', '`'], "");
     if text.chars().count() > 125 {
@@ -125,14 +140,17 @@ pub fn summary(notes: &str) -> String {
     }
 }
 fn candidate(json: &[u8]) -> Result<Option<Candidate>> {
-    let release: Release = serde_json::from_slice(json).context("Phản hồi GitHub không hợp lệ.")?;
+    let release: Release = serde_json::from_slice(json).context(tr!(
+        "Phản hồi GitHub không hợp lệ.",
+        "Invalid GitHub response."
+    ))?;
     if release.prerelease || release.draft {
         return Ok(None);
     }
-    let raw = release
-        .tag_name
-        .strip_prefix('v')
-        .context("Tag cần có dạng v1.2.3.")?;
+    let raw = release.tag_name.strip_prefix('v').context(tr!(
+        "Tag cần có dạng v1.2.3.",
+        "Expected a tag such as v1.2.3."
+    ))?;
     let version = Version::parse(raw)?;
     if !version.pre.is_empty()
         || !version.build.is_empty()
@@ -144,21 +162,36 @@ fn candidate(json: &[u8]) -> Result<Option<Candidate>> {
         .assets
         .into_iter()
         .find(|a| a.name == ARCHIVE && a.state == "uploaded")
-        .context("Bản mới chưa có SuDM-Windows-x64.zip.")?;
+        .context(tr!(
+            "Bản mới chưa có SuDM-Windows-x64.zip.",
+            "SuDM-Windows-x64.zip is missing from the new release."
+        ))?;
     let hash = asset
         .digest
         .as_deref()
         .and_then(|s| s.strip_prefix("sha256:"))
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .context("GitHub chưa cung cấp SHA-256 hợp lệ.")?;
+        .context(tr!(
+            "GitHub chưa cung cấp SHA-256 hợp lệ.",
+            "GitHub has not provided a valid SHA-256."
+        ))?;
     ensure!(
         (1..=1024 * 1024 * 1024).contains(&asset.size),
-        "Kích thước gói cập nhật không hợp lệ."
+        tr!(
+            "Kích thước gói cập nhật không hợp lệ.",
+            "Invalid update size."
+        )
     );
     let notes = release
         .body
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Bản phát hành này chưa có ghi chú thay đổi.".into());
+        .unwrap_or_else(|| {
+            tr!(
+                "Bản phát hành này chưa có ghi chú thay đổi.",
+                "No release notes available."
+            )
+            .into()
+        });
     Ok(Some(Candidate {
         version: version.to_string(),
         digest: hash.to_ascii_lowercase(),
@@ -171,7 +204,10 @@ fn gh(root: &Path) -> Result<Command> {
     let exe = root.join("bin/gh.exe");
     ensure!(
         exe.is_file(),
-        "Thiếu bin\\gh.exe. Hãy giải nén đầy đủ bản portable."
+        tr!(
+            "Thiếu bin\\gh.exe. Hãy giải nén đầy đủ bản portable.",
+            "Missing bin\\gh.exe. Extract the entire portable package."
+        )
     );
     let mut cmd = Command::new(exe);
     cmd.current_dir(root)
@@ -182,6 +218,370 @@ fn gh(root: &Path) -> Result<Command> {
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     Ok(cmd)
+}
+
+fn verify(path: &Path, digest: &str, size: u64) -> Result<()> {
+    let mut input = fs::File::open(path)?;
+    ensure!(
+        input.metadata()?.len() == size,
+        tr!("Gói tải chưa đủ dung lượng.", "Incomplete download.")
+    );
+    let mut hash = Sha256::new();
+    io::copy(&mut input, &mut hash)?;
+    ensure!(
+        format!("{:x}", hash.finalize()) == digest,
+        tr!(
+            "SHA-256 không khớp. Đã hủy cập nhật.",
+            "SHA-256 mismatch. Update canceled."
+        )
+    );
+    Ok(())
+}
+fn progress(package: &Package, shared: &Shared, received: u64, size: u64) -> bool {
+    let mut m = shared.lock().unwrap();
+    m.updates.progress = Some(0.9 * received as f32 / size as f32);
+    m.updates.status = tr_format!(
+        "Đang tải · {:.1} / {:.1} MB",
+        "Downloading · {:.1} / {:.1} MB",
+        received as f64 / 1048576.,
+        size as f64 / 1048576.
+    );
+    m.closing
+        || !(package.manual
+            || m.updates.restart
+            || (m.settings.check_updates && m.settings.auto_update))
+}
+fn client() -> Result<reqwest::blocking::Client> {
+    Ok(reqwest::blocking::Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(10))
+        .user_agent(concat!("SuDM/", env!("CARGO_PKG_VERSION")))
+        .build()?)
+}
+fn public_release() -> Result<Vec<u8>> {
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    Ok(client()?
+        .get(url)
+        .timeout(Duration::from_secs(15))
+        .send()?
+        .error_for_status()?
+        .bytes()?
+        .to_vec())
+}
+fn fetch_public(
+    zip: &Path,
+    version: &str,
+    size: u64,
+    mut cancel: impl FnMut(u64) -> bool,
+) -> Result<()> {
+    let url = format!("https://github.com/{REPO}/releases/download/v{version}/{ARCHIVE}");
+    let mut stream = client()?
+        .get(url)
+        .timeout(Duration::from_secs(1800))
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.without_url())?;
+    let mut out = fs::File::create_new(zip)?;
+    let mut buffer = vec![0; 256 * 1024];
+    let mut received = 0u64;
+    loop {
+        let n = stream.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        received += n as u64;
+        ensure!(
+            received <= size && !cancel(received),
+            tr!("Đã dừng tải bản cập nhật.", "Update download stopped.")
+        );
+        out.write_all(&buffer[..n])?;
+    }
+    out.sync_all()?;
+    Ok(())
+}
+fn fetch(root: &Path, package: &Package, size: u64, shared: &Shared, public: bool) -> Result<()> {
+    let zip = package.dir.join(ARCHIVE);
+    if public {
+        fetch_public(&zip, &package.version, size, |n| {
+            progress(package, shared, n, size)
+        })?;
+        return Ok(());
+    }
+    let mut child = gh(root)?
+        .args([
+            "release",
+            "download",
+            &format!("v{}", package.version),
+            "-R",
+            REPO,
+            "--pattern",
+            ARCHIVE,
+            "--output",
+        ])
+        .arg(&zip)
+        .stdout(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            ensure!(
+                status.success(),
+                tr!(
+                    "Không tải được gói cập nhật từ GitHub.",
+                    "Could not download update from GitHub."
+                )
+            );
+            break;
+        }
+        let received = zip.metadata().map_or(0, |v| v.len());
+        let cancel = progress(package, shared, received, size);
+        if cancel || received > size || start.elapsed() > Duration::from_secs(1800) {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!(tr!("Đã dừng tải bản cập nhật.", "Update download stopped."));
+        }
+        thread::sleep(Duration::from_millis(350));
+    }
+    Ok(())
+}
+fn prepare(package: &Package, size: u64, shared: &Shared, parent: u32) -> Result<Child> {
+    let lock = {
+        let mut m = shared.lock().unwrap();
+        m.updates.status = tr!("Đang xác minh SHA-256…", "Verifying SHA-256…").into();
+        m.updates.progress = Some(0.9);
+        m.lock_path()
+    };
+    verify(&package.dir.join(ARCHIVE), &package.digest, size)?;
+    let powershell = PathBuf::from(
+        std::env::var_os("SystemRoot").context(tr!("Thiếu SystemRoot", "Missing SystemRoot"))?,
+    )
+    .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let mut child = Command::new(powershell)
+        .creation_flags(0x08000000)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("../tools/install-update.ps1"),
+        ])
+        .env("SUDM_STAGE", &package.dir)
+        .env("SUDM_HASH", &package.digest)
+        .env("SUDM_VERSION", &package.version)
+        .env("SUDM_LOCK", lock)
+        .env("SUDM_PID", parent.to_string())
+        .env("SUDM_INTERACTIVE", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context(tr!(
+            "Không khởi động được trình cập nhật.",
+            "Could not start updater."
+        ))?;
+    let output = BufReader::new(child.stdout.take().unwrap());
+    for line in output.lines().map_while(Result::ok) {
+        if line == "READY" {
+            return Ok(child);
+        }
+        if let Some((done, total)) = line
+            .strip_prefix("EXTRACT ")
+            .and_then(|s| s.split_once(' '))
+            && let (Ok(done), Ok(total)) = (done.parse::<u64>(), total.parse::<u64>())
+            && total > 0
+            && done <= total
+        {
+            let mut m = shared.lock().unwrap();
+            m.updates.status = tr!(
+                "Đang giải nén và kiểm tra ứng dụng cùng tiện ích…",
+                "Extracting and verifying the app and extension…"
+            )
+            .into();
+            m.updates.progress = Some(0.91 + 0.08 * done as f32 / total as f32);
+        }
+    }
+    let _ = child.wait();
+    anyhow::bail!(tr!(
+        "Không thể chuẩn bị gói cập nhật. Kiểm tra dung lượng và phiên bản trong gói.",
+        "Failed to prepare update. Check available space and package version."
+    ))
+}
+fn check(
+    shared: &Shared,
+    manual: bool,
+    notifications: &std::sync::mpsc::Sender<crate::notice::Notice>,
+) -> Result<()> {
+    let root = std::env::current_exe()?.parent().unwrap().to_owned();
+    let (data, public) = if let Ok(data) = public_release() {
+        (data, true)
+    } else {
+        let reply = gh(&root)?
+            .args([
+                "api",
+                "--hostname",
+                "github.com",
+                &format!("repos/{REPO}/releases/latest"),
+            ])
+            .output()?;
+        ensure!(
+            reply.status.success(),
+            tr!(
+                "Chưa đọc được GitHub. Kiểm tra mạng, đăng nhập và quyền xem kho riêng tư.",
+                "Could not reach GitHub. Check network, sign-in and private repository access."
+            )
+        );
+        (reply.stdout, false)
+    };
+    let Some(Candidate {
+        version,
+        digest,
+        size,
+        notes,
+    }) = candidate(&data)?
+    else {
+        let mut m = shared.lock().unwrap();
+        m.updates.available = false;
+        m.updates.restart = false;
+        m.updates.show_dialog = false;
+        m.updates.changes = None;
+        m.updates.status = tr!("Bạn đang dùng phiên bản mới nhất.", "You are up to date.").into();
+        return Ok(());
+    };
+    let short = summary(&notes);
+    let (notify, download) = {
+        let mut m = shared.lock().unwrap();
+        if m.closing {
+            return Ok(());
+        }
+        let download = manual || (m.settings.check_updates && m.settings.auto_update);
+        let notify = m.updates.notified != version && m.settings.check_updates;
+        m.updates.available = true;
+        m.updates.size = size;
+        m.updates.changes = Some((version.clone(), notes));
+        m.updates.status = tr_format!(
+            "Có SuDM v{version} · {:.1} MB",
+            "SuDM v{version} available · {:.1} MB",
+            size as f64 / 1048576.
+        );
+        if notify {
+            m.updates.notified = version.clone();
+            m.remind_update();
+        }
+        m.updates.staging = download;
+        m.updates.progress = download.then_some(0.);
+        (notify, download)
+    };
+    if notify {
+        let _ = notifications.send(crate::notice::Notice::Update {
+            version: version.clone(),
+            changes: short,
+            automatic: download,
+        });
+    }
+    if !download {
+        return Ok(());
+    }
+    let dir = root.join(format!(".sudm-update-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).context(tr!(
+        "Không ghi được vào thư mục SuDM.",
+        "Cannot write to the SuDM folder."
+    ))?;
+    let package = Package {
+        dir,
+        version,
+        digest,
+        manual,
+    };
+    let child = fetch(&root, &package, size, shared, public)
+        .and_then(|()| prepare(&package, size, shared, std::process::id()))
+        .inspect_err(|_| {
+            let _ = fs::remove_dir_all(&package.dir);
+        })?;
+    let mut m = shared.lock().unwrap();
+    m.updates.status = tr!(
+        "Đã xác minh ứng dụng và tiện ích. Sẵn sàng cài đặt.",
+        "App and extension verified. Ready to install."
+    )
+    .into();
+    m.updates.progress = Some(1.);
+    m.updates.ready = Some(Installer {
+        child,
+        package,
+        since: Instant::now(),
+    });
+    Ok(())
+}
+
+// Called from the queue scheduler, including while the main window is in the tray.
+pub fn tick(
+    shared: &Shared,
+    m: &mut crate::manager::Manager,
+    notifications: &std::sync::mpsc::Sender<crate::notice::Notice>,
+) {
+    let u = &mut m.updates;
+    if u.busy || u.ready.is_some() {
+        return;
+    }
+    let now = Instant::now();
+    let due = u.next.get_or_insert(now + Duration::from_secs(1));
+    if u.request.is_none() && (!m.settings.check_updates || now < *due) {
+        return;
+    }
+    let manual = u.request.take().unwrap_or(false);
+    u.next = Some(now + PERIOD);
+    u.busy = true;
+    u.failed = false;
+    u.progress = None;
+    u.status = tr!("Đang kiểm tra GitHub…", "Checking GitHub…").into();
+    let shared = shared.clone();
+    let notifications = notifications.clone();
+    thread::spawn(move || {
+        let result = check(&shared, manual, &notifications);
+        let mut m = shared.lock().unwrap();
+        m.updates.busy = false;
+        m.updates.staging = false;
+        if let Err(e) = result {
+            m.updates.failed = true;
+            m.updates.progress = None;
+            m.updates.restart = false;
+            m.updates.status = e.to_string();
+        }
+    });
+}
+
+pub fn on_exit(shared: &Shared) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(3);
+    while shared.lock().unwrap().updates.staging && Instant::now() < until {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let mut m = shared.lock().unwrap();
+    let Some(Installer {
+        mut child,
+        package: pkg,
+        ..
+    }) = m.updates.ready.take()
+    else {
+        return Ok(());
+    };
+    if !pkg.manual && !(m.settings.check_updates && m.settings.auto_update) && !m.updates.restart {
+        drop(child.stdin.take());
+        child.wait()?;
+        fs::remove_dir_all(pkg.dir)?;
+        return Ok(());
+    }
+    writeln!(
+        child.stdin.take().unwrap(),
+        "{}",
+        if m.updates.restart {
+            "restart"
+        } else {
+            "install"
+        }
+    )
+    .context(tr!(
+        "Trình cập nhật đã dừng. Hãy mở lại SuDM để thử lại.",
+        "Updater stopped. Restart SuDM to try again."
+    ))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -325,328 +725,4 @@ mod tests {
         let _ = fs::remove_file(path);
         result
     }
-}
-fn verify(path: &Path, digest: &str, size: u64) -> Result<()> {
-    let mut input = fs::File::open(path)?;
-    ensure!(
-        input.metadata()?.len() == size,
-        "Gói tải chưa đủ dung lượng."
-    );
-    let mut hash = Sha256::new();
-    io::copy(&mut input, &mut hash)?;
-    ensure!(
-        format!("{:x}", hash.finalize()) == digest,
-        "SHA-256 không khớp. Đã hủy cập nhật."
-    );
-    Ok(())
-}
-fn progress(package: &Package, shared: &Shared, received: u64, size: u64) -> bool {
-    let mut m = shared.lock().unwrap();
-    m.updates.progress = Some(0.9 * received as f32 / size as f32);
-    m.updates.status = format!(
-        "Đang tải · {:.1} / {:.1} MB",
-        received as f64 / 1048576.,
-        size as f64 / 1048576.
-    );
-    m.closing
-        || !(package.manual
-            || m.updates.restart
-            || (m.settings.check_updates && m.settings.auto_update))
-}
-fn client() -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder()
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("SuDM/", env!("CARGO_PKG_VERSION")))
-        .build()?)
-}
-fn public_release() -> Result<Vec<u8>> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    Ok(client()?
-        .get(url)
-        .timeout(Duration::from_secs(15))
-        .send()?
-        .error_for_status()?
-        .bytes()?
-        .to_vec())
-}
-fn fetch_public(
-    zip: &Path,
-    version: &str,
-    size: u64,
-    mut cancel: impl FnMut(u64) -> bool,
-) -> Result<()> {
-    let url = format!("https://github.com/{REPO}/releases/download/v{version}/{ARCHIVE}");
-    let mut stream = client()?
-        .get(url)
-        .timeout(Duration::from_secs(1800))
-        .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| e.without_url())?;
-    let mut out = fs::File::create_new(zip)?;
-    let mut buffer = vec![0; 256 * 1024];
-    let mut received = 0u64;
-    loop {
-        let n = stream.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        received += n as u64;
-        ensure!(
-            received <= size && !cancel(received),
-            "Đã dừng tải bản cập nhật."
-        );
-        out.write_all(&buffer[..n])?;
-    }
-    out.sync_all()?;
-    Ok(())
-}
-fn fetch(root: &Path, package: &Package, size: u64, shared: &Shared, public: bool) -> Result<()> {
-    let zip = package.dir.join(ARCHIVE);
-    if public {
-        fetch_public(&zip, &package.version, size, |n| {
-            progress(package, shared, n, size)
-        })?;
-        return Ok(());
-    }
-    let mut child = gh(root)?
-        .args([
-            "release",
-            "download",
-            &format!("v{}", package.version),
-            "-R",
-            REPO,
-            "--pattern",
-            ARCHIVE,
-            "--output",
-        ])
-        .arg(&zip)
-        .stdout(Stdio::null())
-        .spawn()?;
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            ensure!(status.success(), "Không tải được gói cập nhật từ GitHub.");
-            break;
-        }
-        let received = zip.metadata().map_or(0, |v| v.len());
-        let cancel = progress(package, shared, received, size);
-        if cancel || received > size || start.elapsed() > Duration::from_secs(1800) {
-            let _ = child.kill();
-            let _ = child.wait();
-            anyhow::bail!("Đã dừng tải bản cập nhật.");
-        }
-        thread::sleep(Duration::from_millis(350));
-    }
-    Ok(())
-}
-fn prepare(package: &Package, size: u64, shared: &Shared, parent: u32) -> Result<Child> {
-    let lock = {
-        let mut m = shared.lock().unwrap();
-        m.updates.status = "Đang xác minh SHA-256…".into();
-        m.updates.progress = Some(0.9);
-        m.lock_path()
-    };
-    verify(&package.dir.join(ARCHIVE), &package.digest, size)?;
-    let powershell = PathBuf::from(std::env::var_os("SystemRoot").context("Thiếu SystemRoot")?)
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let mut child = Command::new(powershell)
-        .creation_flags(0x08000000)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            include_str!("../tools/install-update.ps1"),
-        ])
-        .env("SUDM_STAGE", &package.dir)
-        .env("SUDM_HASH", &package.digest)
-        .env("SUDM_VERSION", &package.version)
-        .env("SUDM_LOCK", lock)
-        .env("SUDM_PID", parent.to_string())
-        .env("SUDM_INTERACTIVE", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("Không khởi động được trình cập nhật.")?;
-    let output = BufReader::new(child.stdout.take().unwrap());
-    for line in output.lines().map_while(Result::ok) {
-        if line == "READY" {
-            return Ok(child);
-        }
-        if let Some((done, total)) = line
-            .strip_prefix("EXTRACT ")
-            .and_then(|s| s.split_once(' '))
-            && let (Ok(done), Ok(total)) = (done.parse::<u64>(), total.parse::<u64>())
-            && total > 0
-            && done <= total
-        {
-            let mut m = shared.lock().unwrap();
-            m.updates.status = "Đang giải nén và kiểm tra ứng dụng cùng tiện ích…".into();
-            m.updates.progress = Some(0.91 + 0.08 * done as f32 / total as f32);
-        }
-    }
-    let _ = child.wait();
-    anyhow::bail!("Không thể chuẩn bị gói cập nhật. Kiểm tra dung lượng và phiên bản trong gói.")
-}
-fn check(
-    shared: &Shared,
-    manual: bool,
-    notifications: &std::sync::mpsc::Sender<crate::notice::Notice>,
-) -> Result<()> {
-    let root = std::env::current_exe()?.parent().unwrap().to_owned();
-    let (data, public) = if let Ok(data) = public_release() {
-        (data, true)
-    } else {
-        let reply = gh(&root)?
-            .args([
-                "api",
-                "--hostname",
-                "github.com",
-                &format!("repos/{REPO}/releases/latest"),
-            ])
-            .output()?;
-        ensure!(
-            reply.status.success(),
-            "Chưa đọc được GitHub. Kiểm tra mạng, đăng nhập và quyền xem kho riêng tư."
-        );
-        (reply.stdout, false)
-    };
-    let Some(Candidate {
-        version,
-        digest,
-        size,
-        notes,
-    }) = candidate(&data)?
-    else {
-        let mut m = shared.lock().unwrap();
-        m.updates.available = false;
-        m.updates.restart = false;
-        m.updates.show_dialog = false;
-        m.updates.changes = None;
-        m.updates.status = "Bạn đang dùng phiên bản mới nhất.".into();
-        return Ok(());
-    };
-    let short = summary(&notes);
-    let (notify, download) = {
-        let mut m = shared.lock().unwrap();
-        if m.closing {
-            return Ok(());
-        }
-        let download = manual || (m.settings.check_updates && m.settings.auto_update);
-        let notify = m.updates.notified != version && m.settings.check_updates;
-        m.updates.available = true;
-        m.updates.size = size;
-        m.updates.changes = Some((version.clone(), notes));
-        m.updates.status = format!("Có SuDM v{version} · {:.1} MB", size as f64 / 1048576.);
-        if notify {
-            m.updates.notified = version.clone();
-            m.remind_update();
-        }
-        m.updates.staging = download;
-        m.updates.progress = download.then_some(0.);
-        (notify, download)
-    };
-    if notify {
-        let _ = notifications.send(crate::notice::Notice::Update {
-            version: version.clone(),
-            changes: short,
-            automatic: download,
-        });
-    }
-    if !download {
-        return Ok(());
-    }
-    let dir = root.join(format!(".sudm-update-{}", uuid::Uuid::new_v4()));
-    fs::create_dir(&dir).context("Không ghi được vào thư mục SuDM.")?;
-    let package = Package {
-        dir,
-        version,
-        digest,
-        manual,
-    };
-    let child = fetch(&root, &package, size, shared, public)
-        .and_then(|()| prepare(&package, size, shared, std::process::id()))
-        .inspect_err(|_| {
-            let _ = fs::remove_dir_all(&package.dir);
-        })?;
-    let mut m = shared.lock().unwrap();
-    m.updates.status = "Đã xác minh ứng dụng và tiện ích. Sẵn sàng cài đặt.".into();
-    m.updates.progress = Some(1.);
-    m.updates.ready = Some(Installer {
-        child,
-        package,
-        since: Instant::now(),
-    });
-    Ok(())
-}
-
-// Called from the queue scheduler, including while the main window is in the tray.
-pub fn tick(
-    shared: &Shared,
-    m: &mut crate::manager::Manager,
-    notifications: &std::sync::mpsc::Sender<crate::notice::Notice>,
-) {
-    let u = &mut m.updates;
-    if u.busy || u.ready.is_some() {
-        return;
-    }
-    let now = Instant::now();
-    let due = u.next.get_or_insert(now + Duration::from_secs(1));
-    if u.request.is_none() && (!m.settings.check_updates || now < *due) {
-        return;
-    }
-    let manual = u.request.take().unwrap_or(false);
-    u.next = Some(now + PERIOD);
-    u.busy = true;
-    u.failed = false;
-    u.progress = None;
-    u.status = "Đang kiểm tra GitHub…".into();
-    let shared = shared.clone();
-    let notifications = notifications.clone();
-    thread::spawn(move || {
-        let result = check(&shared, manual, &notifications);
-        let mut m = shared.lock().unwrap();
-        m.updates.busy = false;
-        m.updates.staging = false;
-        if let Err(e) = result {
-            m.updates.failed = true;
-            m.updates.progress = None;
-            m.updates.restart = false;
-            m.updates.status = e.to_string();
-        }
-    });
-}
-
-pub fn on_exit(shared: &Shared) -> Result<()> {
-    let until = Instant::now() + Duration::from_secs(3);
-    while shared.lock().unwrap().updates.staging && Instant::now() < until {
-        thread::sleep(Duration::from_millis(50));
-    }
-    let mut m = shared.lock().unwrap();
-    let Some(Installer {
-        mut child,
-        package: pkg,
-        ..
-    }) = m.updates.ready.take()
-    else {
-        return Ok(());
-    };
-    if !pkg.manual && !(m.settings.check_updates && m.settings.auto_update) && !m.updates.restart {
-        drop(child.stdin.take());
-        child.wait()?;
-        fs::remove_dir_all(pkg.dir)?;
-        return Ok(());
-    }
-    writeln!(
-        child.stdin.take().unwrap(),
-        "{}",
-        if m.updates.restart {
-            "restart"
-        } else {
-            "install"
-        }
-    )
-    .context("Trình cập nhật đã dừng. Hãy mở lại SuDM để thử lại.")?;
-    Ok(())
 }

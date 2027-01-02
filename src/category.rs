@@ -14,6 +14,20 @@ pub struct Category {
     // A relative destination follows the download folder. Absolute destinations are fixed.
     pub folder: PathBuf,
 }
+// Keep persisted category keys stable when switching languages.
+pub fn display_name(name: &str) -> &str {
+    if !crate::language::english() {
+        return name;
+    }
+    match name {
+        "Tài liệu" => "Documents",
+        "Tệp nén" => "Archives",
+        "Âm thanh" => "Audio",
+        "Chương trình" => "Programs",
+        "Hình ảnh" => "Images",
+        _ => name,
+    }
+}
 pub fn defaults() -> Vec<Category> {
     [
         ("Tài liệu", "Documents", "pdf, doc, docx, xls, xlsx, ppt, pptx, csv, txt, epub, md, rtf, odt", [126, 197, 160]),
@@ -72,7 +86,10 @@ impl Category {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.name.trim().is_empty() && self.name.chars().count() <= 50,
-            "Tên danh mục cần từ 1 đến 50 ký tự."
+            tr!(
+                "Tên danh mục cần từ 1 đến 50 ký tự.",
+                "Category names must be 1–50 characters long."
+            )
         );
         ensure!(
             !self.folder.as_os_str().is_empty()
@@ -81,13 +98,16 @@ impl Category {
                         .folder
                         .components()
                         .all(|c| matches!(c, std::path::Component::Normal(_)))),
-            "Chọn thư mục đầy đủ hoặc tên thư mục con hợp lệ."
+            tr!(
+                "Chọn thư mục đầy đủ hoặc tên thư mục con hợp lệ.",
+                "Select an absolute path or a valid subfolder name."
+            )
         );
         ensure!(
             [&self.extensions, &self.addresses, &self.names]
                 .iter()
                 .any(|s| split(s).next().is_some()),
-            "Nhập ít nhất một quy tắc."
+            tr!("Nhập ít nhất một quy tắc.", "Enter at least one rule.")
         );
         Ok(())
     }

@@ -18,7 +18,10 @@ fn input(tool: &str, path: &Path) -> Command {
 pub(super) fn heic(j: &Job, path: &Path, out: &Path) -> Result<()> {
     let mut cmd = input("ffmpeg.exe", path);
     cmd.args(["-frames:v", "1"]);
-    run_ffmpeg(&mut cmd, j, out, None).context("Không đọc được ảnh HEIC bằng bin/ffmpeg.exe")
+    run_ffmpeg(&mut cmd, j, out, None).context(tr!(
+        "Không đọc được ảnh HEIC bằng bin/ffmpeg.exe",
+        "Could not read HEIC image with bin/ffmpeg.exe"
+    ))
 }
 
 struct Timing {
@@ -41,16 +44,22 @@ fn probe_duration(path: &Path, stream: &str) -> Result<Timing> {
         .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .output()
-        .context("Không chạy được bin/ffprobe.exe")?;
+        .context(tr!(
+            "Không chạy được bin/ffprobe.exe",
+            "Could not run bin/ffprobe.exe"
+        ))?;
     ensure!(
         probe.status.success(),
-        "Không đọc được thông tin tệp media."
+        tr!(
+            "Không đọc được thông tin tệp media.",
+            "Could not read media information."
+        )
     );
     let info: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
     let track = info["streams"].get(0).context(if stream == "a:0" {
-        "Tệp không có luồng âm thanh."
+        tr!("Tệp không có luồng âm thanh.", "File has no audio track.")
     } else {
-        "Tệp không có luồng hình ảnh."
+        tr!("Tệp không có luồng hình ảnh.", "File has no video track.")
     })?;
     let seconds = |v: &serde_json::Value| {
         v.as_str()?
@@ -132,7 +141,10 @@ pub(super) fn convert(m: &Shared, j: &Job, path: &Path, out: &Path) -> Result<()
         Some("wav") => {
             cmd.args(["-map", "0:a:0", "-vn", "-c:a", "pcm_s16le"]);
         }
-        _ => anyhow::bail!("Định dạng đầu ra không hợp lệ"),
+        _ => anyhow::bail!(tr!(
+            "Định dạng đầu ra không hợp lệ",
+            "Invalid output format"
+        )),
     }
     run_ffmpeg(&mut cmd, j, out, duration.estimate.map(|s| (m, s)))?;
     let actual = probe_duration(out, stream)?;
@@ -140,7 +152,10 @@ pub(super) fn convert(m: &Shared, j: &Job, path: &Path, out: &Path) -> Result<()
         // Allow for codec padding, frame rounding and imprecise timestamps.
         ensure!(
             actual + (expected * 0.02).max(0.5) >= expected,
-            "Kết quả ngắn hơn nguồn ({actual:.2}/{expected:.2} giây). Hãy kiểm tra lại tệp nguồn."
+            tr_format!(
+                "Kết quả ngắn hơn nguồn ({actual:.2}/{expected:.2} giây). Hãy kiểm tra lại tệp nguồn.",
+                "Output shorter than source ({actual:.2}/{expected:.2}s). Check the source."
+            )
         );
     }
     Ok(())
@@ -173,7 +188,10 @@ pub(crate) fn run_ffmpeg(
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .context("Không chạy được bin/ffmpeg.exe")?;
+        .context(tr!(
+            "Không chạy được bin/ffmpeg.exe",
+            "Could not run bin/ffmpeg.exe"
+        ))?;
     let mut stderr = child.stderr.take().unwrap();
     thread::scope(|scope| -> Result<()> {
         // FFmpeg can exit successfully on premature EOF. At -v error any
@@ -195,12 +213,18 @@ pub(crate) fn run_ffmpeg(
             });
         }
         wait_child(child, j)?;
-        let count = errors
-            .join()
-            .map_err(|_| anyhow::anyhow!("Không kiểm tra được lỗi FFmpeg."))??;
+        let count = errors.join().map_err(|_| {
+            anyhow::anyhow!(tr!(
+                "Không kiểm tra được lỗi FFmpeg.",
+                "Could not check FFmpeg errors."
+            ))
+        })??;
         ensure!(
             count == 0,
-            "FFmpeg báo lỗi khi chuyển đổi. Tệp nguồn có thể bị hỏng hoặc thiếu dữ liệu."
+            tr!(
+                "FFmpeg báo lỗi khi chuyển đổi. Tệp nguồn có thể bị hỏng hoặc thiếu dữ liệu.",
+                "FFmpeg reported a conversion error. The source may be damaged or incomplete."
+            )
         );
         Ok(())
     })

@@ -1,4 +1,7 @@
 importScripts("detect.js");
+chrome.storage.local.get("sudmEnglish").then((prefs) => {
+  sudmEnglish = prefs.sudmEnglish === true;
+});
 const base = "http://127.0.0.1:47821";
 const pending = new Map();
 const storage = chrome.storage.session;
@@ -25,6 +28,10 @@ async function excludedTab(id, sites) {
   return sites.includes(siteHost(tab.url));
 }
 chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area === "local" && changes.sudmEnglish) {
+    sudmEnglish = changes.sudmEnglish.newValue === true;
+    chrome.contextMenus.update("sudm", { title: sudmText("Tải bằng SuDM", "Download with SuDM") });
+  }
   const sites = changes.excludedSites?.newValue;
   if (area !== "local" || !sites?.length) return;
   for (const tab of await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] })) {
@@ -80,7 +87,7 @@ function sourcePage(value) {
 async function send(request, token, tabId, probe = false, page) {
   try {
     token = token || (await chrome.storage.local.get("token")).token;
-    if (!token) return { ok: false, pairing: true, message: "Sao chép mã từ mục Tiện ích trình duyệt trong SuDM." };
+    if (!token) return { ok: false, pairing: true, message: sudmText("Sao chép mã từ mục Tiện ích trình duyệt trong SuDM.", "Copy the code from Browser extension in SuDM.") };
     const headers = { "X-SuDM-Token": token, "X-SuDM-Version": chrome.runtime.getManifest().version };
     const opts = {
       headers,
@@ -94,12 +101,12 @@ async function send(request, token, tabId, probe = false, page) {
         const url = videoLink(webUrl(request.url));
         request = url && await chrome.tabs.sendMessage(tabId, { action: "douyinVideo", url }, { frameId: 0 })
           .catch(() => null);
-        if (!request || request.kind === "Trang") return { ok: false, message: "Chọn nguồn video trong tab Douyin đang phát" };
+        if (!request || request.kind === "Trang") return { ok: false, message: sudmText("Chọn nguồn video trong tab Douyin đang phát", "Select a video source in the active Douyin tab") };
         if (output) request = { ...request, output, mode: "media" };
       }
       const entries = [].concat(request);
-      if (!entries.length || entries.length > 128) return { ok: false, message: "Chọn từ 1 đến 128 tệp" };
-      if (!entries.some((e) => webUrl(e?.url))) return { ok: false, message: "Liên kết không hợp lệ" };
+      if (!entries.length || entries.length > 128) return { ok: false, message: sudmText("Chọn từ 1 đến 128 tệp", "Select 1 to 128 files") };
+      if (!entries.some((e) => webUrl(e?.url))) return { ok: false, message: sudmText("Liên kết không hợp lệ", "Invalid link") };
       headers["Content-Type"] = "application/json";
       opts.method = "POST";
       // Keep the position and name for the batch report. Never forward an unsafe URL.
@@ -119,22 +126,23 @@ async function send(request, token, tabId, probe = false, page) {
     if (probe) {
       opts.signal = AbortSignal.timeout(24000);
       const response = await fetch(base + "/formats", opts);
-      if (response.status === 400) return { ok: false, message: "Cần SuDM từ 0.2.16 để chọn chất lượng." };
+      if (response.status === 400) return { ok: false, message: sudmText("Cần SuDM từ 0.2.16 để chọn chất lượng.", "Quality selection requires SuDM 0.2.16 or later.") };
       if (response.status !== 200) return { ok: false, message: (await response.text()).slice(0, 120) };
       return { ok: true, ...(await response.json()), source: request };
     }
     opts.signal = AbortSignal.timeout(4500);
     const response = await fetch(base + (request ? "/prompt" : "/status"), opts);
     if (Array.isArray(request) && response.status === 400) {
-      return { ok: false, message: "Cập nhật SuDM trên máy tính để tải nhiều tệp cùng lúc" };
+      return { ok: false, message: sudmText("Cập nhật SuDM trên máy tính để tải nhiều tệp cùng lúc", "Update the SuDM desktop app to download multiple files.") };
     }
     return {
       ok: request ? response.status === 202 : response.ok,
+      language: !request && response.ok ? response.headers?.get("Content-Language") : undefined,
       pairing: response.status === 403,
       message: (await response.text()).slice(0, 120),
     };
   } catch {
-    return { ok: false, offline: true, message: "Hãy mở Su Download Manager trên máy tính rồi thử lại." };
+    return { ok: false, offline: true, message: sudmText("Hãy mở Su Download Manager trên máy tính rồi thử lại.", "Open Su Download Manager on your PC and try again.") };
   }
 }
 function browserExport(u, name, mime) {
@@ -179,9 +187,14 @@ async function browserFile(url, probe, signal) {
     headers: probe ? { Range: "bytes=0-1" } : {},
   });
   const type = response.headers.get("content-type") || "";
-  const range = response.headers.get("content-range")?.match(/^bytes 0-1\/(\d+)$/);
-  const size = Number(response.status === 200 ? response.headers.get("content-length") :
-    probe && response.status === 206 && range ? range[1] : 0);
+  const length = response.headers.get("content-length");
+  const range = response.headers.get("content-range")?.match(/^bytes 0-([01])\/(\d+)$/);
+  let size = response.status === 200 && !response.headers.has("content-range") ? Number(length) : 0;
+  if (probe && response.status === 206 && range) {
+    const count = Number(range[1]) + 1;
+    const total = Number(range[2]);
+    if (count === Math.min(2, total) && (length === null || Number(length) === count)) size = total;
+  }
   const encoding = response.headers.get("content-encoding");
   const valid = response.body && !response.redirected && !/html|mpegurl|dash\+xml|json/i.test(type)
     && (!encoding || encoding === "identity") && Number.isSafeInteger(size) && size > 0;
@@ -366,13 +379,13 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       if (msg.action === "check") return send(null, msg.token);
       const { excludedSites } = await chrome.storage.local.get("excludedSites");
       if (await excludedTab(sender.tab?.id ?? msg.tabId, excludedSites)) {
-        return { ok: false, message: "SuDM đang tắt trên trang này" };
+        return { ok: false, message: sudmText("SuDM đang tắt trên trang này", "SuDM is turned off for this site") };
       }
       const entries = msg.entries || [msg.entry];
       if (msg.action === "formats" && (entries.length !== 1 || !webUrl(entries[0]?.url))) {
-        return { ok: false, message: "Chọn một nguồn video hoặc âm thanh" };
+        return { ok: false, message: sudmText("Chọn một nguồn video hoặc âm thanh", "Select a video or audio source") };
       }
-      if (!Array.isArray(entries) || (entries.length === 1 && !entries[0])) return { ok: false, message: "Thiếu nguồn tải" };
+      if (!Array.isArray(entries) || (entries.length === 1 && !entries[0])) return { ok: false, message: sudmText("Thiếu nguồn tải", "Missing download source") };
       const cache = sender.tab ? await list(sender.tab.id) : [];
       const items = entries.map((entry) => {
         const cached = entry?.mode === "direct" && cache.find((e) => e.url === entry.url);
@@ -381,7 +394,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       });
       return send(items.length === 1 ? items[0] : items, msg.token, sender.tab ? undefined : msg.tabId,
         msg.action === "formats", sender.tab?.url || msg.sourcePage);
-    })().then(respond, () => respond({ ok: false, message: "Không đọc được danh sách nguồn" }));
+    })().then(respond, () => respond({ ok: false, message: sudmText("Không đọc được danh sách nguồn", "Could not read the source list") }));
     return true;
   }
 });
@@ -399,7 +412,7 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "sudm",
-      title: "Tải bằng SuDM",
+      title: sudmText("Tải bằng SuDM", "Download with SuDM"),
       contexts: ["video", "audio", "image", "link"],
     });
   });

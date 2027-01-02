@@ -1,3 +1,13 @@
+// Classification values are protocol keys. Translate them only for display.
+// Content scripts can be injected again into an existing tab.
+var sudmEnglish;
+function sudmText(vi, en) {
+  return sudmEnglish ? en : vi;
+}
+function displayKind(kind) {
+  if (!sudmEnglish) return kind;
+  return ({ "Tất cả": "All", "Ảnh": "Image", "Âm thanh": "Audio", "Tệp": "File", "Trang": "Page" })[kind] || kind;
+}
 function webUrl(value) {
   try {
     const u = new URL(value);
@@ -87,12 +97,12 @@ function item(url, kind, size = 0, filename = "", mime = "") {
 }
 // Display labels only. Keep the complete URL and suggested filename for SuDM.
 function mediaLabel(entry, number) {
-  if (entry.kind === "Trang") return "Video từ trang";
+  if (entry.kind === "Trang") return sudmText("Video từ trang", "Page video");
   const name = entry.filename || entry.name || "";
   const stem = name.replace(/\.[a-z0-9]{1,15}$/i, "");
   const opaque = /^(?:[0-9_-]{8,}|[a-f0-9-]{20,}|[a-z0-9_-]{22,})$/i.test(stem) &&
     (/\d/.test(stem) || /[A-Z].*[a-z]/.test(stem));
-  const prefix = entry.kind + " " + number;
+  const prefix = displayKind(entry.kind) + " " + number;
   if (!stem || opaque || /^(index|master|playlist|videoplayback|download|blob|stream)$/i.test(stem)) {
     return prefix + name.slice(stem.length);
   }
@@ -118,15 +128,15 @@ function mediaSize(size) {
 // Shared between the extension popup and the closed shadow root over a player.
 // Only a deliberate click asks the paired app to inspect a source.
 async function showFormats(panel, entry, select, tabId) {
-  panel.textContent = "Đang dò chất lượng…";
+  panel.textContent = sudmText("Đang dò chất lượng…", "Checking quality…");
   try {
     const result = await chrome.runtime.sendMessage({ action: "formats", entry, tabId });
     if (!result?.ok) {
-      panel.textContent = result?.message || "Không dò được nguồn.";
+      panel.textContent = result?.message || sudmText("Không dò được nguồn.", "Source unavailable.");
       return;
     }
-    panel.textContent = result.live ? "Đang phát trực tiếp" : "Chọn định dạng tải";
-    if (result.unknownAudio) panel.append(" · Chưa rõ nguồn có tiếng");
+    panel.textContent = result.live ? sudmText("Đang phát trực tiếp", "Live stream") : sudmText("Chọn định dạng tải", "Choose download format");
+    if (result.unknownAudio) panel.append(sudmText(" · Chưa rõ nguồn có tiếng", " · Audio unknown"));
     for (const { label, output } of result.choices) {
       const b = document.createElement("button");
       b.type = "button";
@@ -137,7 +147,7 @@ async function showFormats(panel, entry, select, tabId) {
       panel.append(b);
     }
   } catch {
-    panel.textContent = "Không liên hệ được SuDM. Hãy thử lại.";
+    panel.textContent = sudmText("Không liên hệ được SuDM. Hãy thử lại.", "Cannot reach SuDM. Try again.");
   }
 }
 function videoSite(u) {

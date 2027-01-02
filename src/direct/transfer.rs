@@ -89,16 +89,20 @@ pub(crate) fn copy<E: From<io::Error>>(
         if let Ok(n) = read {
             used += n;
             if limit.is_some_and(|len| used as u64 > len - written) {
-                return Err(
-                    io::Error::new(io::ErrorKind::InvalidData, "Dữ liệu vượt phạm vi").into(),
-                );
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    tr!("Dữ liệu vượt phạm vi", "Data exceeds range"),
+                )
+                .into());
             }
             // Do not mark a range complete until the response has really ended.
             if n > 0 && limit == Some(written + used as u64) {
                 if body.read(&mut [0])? != 0 {
-                    return Err(
-                        io::Error::new(io::ErrorKind::InvalidData, "Dữ liệu vượt phạm vi").into(),
-                    );
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        tr!("Dữ liệu vượt phạm vi", "Data exceeds range"),
+                    )
+                    .into());
                 }
                 out.write_all(&buf[..used])?;
                 progress(used as u64);
@@ -123,7 +127,10 @@ pub(crate) fn copy<E: From<io::Error>>(
     if limit.is_some_and(|len| written != len) {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
-            "Kết nối đóng trước khi nhận đủ dữ liệu",
+            tr!(
+                "Kết nối đóng trước khi nhận đủ dữ liệu",
+                "Connection closed before all data was received"
+            ),
         )
         .into());
     }

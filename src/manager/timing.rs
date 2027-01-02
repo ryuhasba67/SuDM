@@ -18,7 +18,10 @@ impl Daily {
     pub fn validate(self) -> Result<()> {
         ensure!(
             self.start < 1440 && self.end < 1440 && self.start != self.end,
-            "Chọn hai giờ khác nhau từ 00:00 đến 23:59."
+            tr!(
+                "Chọn hai giờ khác nhau từ 00:00 đến 23:59.",
+                "Choose two different times between 00:00 and 23:59."
+            )
         );
         Ok(())
     }
@@ -74,8 +77,8 @@ pub enum Finish {
 impl Finish {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Sleep => "Ngủ",
-            Self::Shutdown => "Tắt máy",
+            Self::Sleep => tr!("Ngủ", "Sleep"),
+            Self::Shutdown => tr!("Tắt máy", "Shut down"),
         }
     }
 }
@@ -135,7 +138,10 @@ impl Manager {
                         .iter()
                         .all(|j| matches!(j.status, Done | Running | Queued)
                             || (j.status == Pausing && j.timed_stop)),
-                "Cần có lượt đang tải hoặc đang chờ. Hãy xử lý các lượt lỗi hoặc tạm dừng trước."
+                tr!(
+                    "Cần có lượt đang tải hoặc đang chờ. Hãy xử lý các lượt lỗi hoặc tạm dừng trước.",
+                    "An active or queued download is required. Resolve errors and paused downloads first."
+                )
             );
         }
         let mut settings = self.settings.clone();
@@ -150,7 +156,11 @@ impl Manager {
 
     pub fn cancel_power(&mut self) {
         if let Some(action) = self.power.action {
-            self.warning = format!("Đã hủy tùy chọn «{}» do hàng đợi thay đổi.", action.label());
+            self.warning = tr_format!(
+                "Đã hủy tùy chọn «{}» do hàng đợi thay đổi.",
+                "Canceled \"{}\" because the queue changed.",
+                action.label()
+            );
             self.power = Power::default();
         }
     }

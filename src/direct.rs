@@ -2,6 +2,7 @@
 mod bench;
 mod ranges;
 mod recovery;
+pub(crate) use recovery::quick_retry;
 pub(crate) use recovery::{relocate, retry_delay};
 mod transfer;
 use crate::manager::{Job, Shared, clean_name, filename, parse_url, update};
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::PathBuf, thread, time::Duration};
 use transfer::{MAX_PARTS, part_count};
 
-fn header<'a>(headers: &'a HeaderMap, key: HeaderName) -> &'a str {
+fn header(headers: &HeaderMap, key: HeaderName) -> &str {
     headers
         .get(key)
         .and_then(|v| v.to_str().ok())
@@ -137,16 +138,24 @@ pub fn with_extension(n: String, mime: &str) -> String {
 }
 fn validator(h: &HeaderMap) -> String {
     let tag = header(h, ETAG);
-    if tag.starts_with('"') {
-        tag
-    } else {
-        header(h, LAST_MODIFIED)
+    if let Some(value) = tag.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+        && value
+            .bytes()
+            .all(|b| b == b'!' || (b'#'..=b'~').contains(&b))
+        && h.get_all(ETAG).iter().count() == 1
+    {
+        return tag.to_owned();
     }
-    .to_string()
+    let date = header(h, LAST_MODIFIED);
+    if httpdate::parse_http_date(date).is_ok() && h.get_all(LAST_MODIFIED).iter().count() == 1 {
+        return date.to_owned();
+    }
+    String::new()
 }
 fn valid_range(h: &HeaderMap, first: u64, end: u64, total: u64) -> bool {
     end > first
         && end <= total
+        && h.get_all(CONTENT_RANGE).iter().count() == 1
         && header(h, CONTENT_RANGE) == format!("bytes {first}-{}/{total}", end - 1)
 }
 fn probe_size(h: &HeaderMap) -> Option<u64> {
@@ -158,7 +167,7 @@ fn probe_size(h: &HeaderMap) -> Option<u64> {
 pub struct MediaPage;
 impl std::fmt::Display for MediaPage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Máy chủ trả về trang web hoặc danh sách phát. Nếu cần đăng nhập, bật “Tải tệp cần đăng nhập” trong tiện ích rồi bấm tải lại trên trang.")
+        f.write_str(tr!("Máy chủ trả về trang web hoặc danh sách phát. Nếu cần đăng nhập, bật “Tải tệp cần đăng nhập” trong tiện ích rồi bấm tải lại trên trang.", "The server returned a web page or playlist. If sign-in is required, enable authenticated downloads in the extension and try again on the page."))
     }
 }
 impl std::error::Error for MediaPage {}
@@ -181,9 +190,7 @@ pub fn inspect(input: &crate::manager::Input, ipv4: bool) -> Result<crate::previ
         .header(RANGE, "bytes=0-1")
         .send()?
         .error_for_status()?;
-    if media_type(r.headers()) {
-        return Err(MediaPage.into());
-    }
+    check_response(&r)?;
     let size = match r.status() {
         StatusCode::PARTIAL_CONTENT => probe_size(r.headers()),
         StatusCode::OK => r.content_length(),
@@ -204,7 +211,10 @@ fn check_response(r: &Response) -> Result<()> {
     recovery::status(r.status(), r.headers())?;
     ensure!(
         matches!(header(r.headers(), CONTENT_ENCODING), "" | "identity"),
-        "Máy chủ trả dữ liệu nén không hỗ trợ"
+        tr!(
+            "Máy chủ trả dữ liệu nén không hỗ trợ",
+            "Unsupported response compression"
+        )
     );
     ensure!(!media_type(r.headers()), MediaPage);
     Ok(())
@@ -257,7 +267,13 @@ fn piece(c: &Client, ranges: &Ranges, i: usize, j: &Job) -> Result<()> {
     for retry in 0..=2 {
         j.check()?;
         let offset = start + ranges.len(i);
-        ensure!(offset < end, "Phần tải vượt kích thước");
+        ensure!(
+            offset < end,
+            tr!(
+                "Phần tải vượt kích thước",
+                "Download part exceeds expected size"
+            )
+        );
         let mut req = c
             .get(&j.url)
             .header(RANGE, format!("bytes={offset}-{}", end - 1));
@@ -276,11 +292,14 @@ fn piece(c: &Client, ranges: &Ranges, i: usize, j: &Job) -> Result<()> {
                 r.status() == StatusCode::PARTIAL_CONTENT
                     && valid_range(r.headers(), offset, end, p.size)
                     && r.content_length().is_none_or(|len| len == end - offset),
-                "Máy chủ đã thay đổi tệp hoặc phạm vi tải"
+                tr!(
+                    "Máy chủ đã thay đổi tệp hoặc phạm vi tải",
+                    "Server changed file or byte range"
+                )
             );
             ensure!(
                 p.tag.is_empty() || validator(r.headers()) == p.tag,
-                "Tệp đã thay đổi"
+                tr!("Tệp đã thay đổi", "File changed")
             );
             transfer::copy(
                 j.paced(r),
@@ -290,7 +309,7 @@ fn piece(c: &Client, ranges: &Ranges, i: usize, j: &Job) -> Result<()> {
                 |n| ranges.advance(i, n),
             )
         })();
-        if !result.as_ref().is_err_and(|e| recovery::quick_retry(e))
+        if !result.as_ref().is_err_and(recovery::quick_retry)
             || retry == 2
             || (p.tag.is_empty() && ranges.len(i) > 0)
         {
@@ -366,7 +385,10 @@ fn download_ranges(
     report(&final_counts, workers);
     if let Err(error) = result {
         ranges.checkpoint(&final_counts)?;
-        return Err(error).context("Không thể tải một phần tệp");
+        return Err(error).context(tr!(
+            "Không thể tải một phần tệp",
+            "Could not download part of the file"
+        ));
     }
     ranges.finish()
 }
@@ -404,7 +426,10 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         check_response(&probe)?;
         ensure!(
             probe.status() == StatusCode::OK,
-            "Máy chủ không trả về tệp đầy đủ"
+            tr!(
+                "Máy chủ không trả về tệp đầy đủ",
+                "Server did not return a complete file"
+            )
         );
         let n = name(&probe, j);
         let size = probe.content_length();
@@ -419,7 +444,10 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
         };
         ensure!(
             !must_resume(j, checkpoint.as_ref()),
-            "Máy chủ không còn hỗ trợ tải tiếp. Đã dừng thử lại và giữ phần tải dở."
+            tr!(
+                "Máy chủ không còn hỗ trợ tải tiếp. Đã dừng thử lại và giữ phần tải dở.",
+                "Server no longer supports resume. Retries stopped and partial download kept."
+            )
         );
         if let Some(size) = size {
             crate::space::check(j, &n, size, 0)?;
@@ -443,10 +471,16 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
     }
     check_response(&probe)?;
     let n = name(&probe, j);
-    let size = size.context("Máy chủ trả phạm vi kiểm tra không hợp lệ")?;
+    let size = size.context(tr!(
+        "Máy chủ trả phạm vi kiểm tra không hợp lệ",
+        "Server returned an invalid probe range"
+    ))?;
     ensure!(
         probe.content_length().is_none_or(|len| len == size.min(2)),
-        "Phản hồi kiểm tra phạm vi không hợp lệ"
+        tr!(
+            "Phản hồi kiểm tra phạm vi không hợp lệ",
+            "Invalid range probe response"
+        )
     );
     let tag = validator(probe.headers());
     drop(probe);
@@ -462,7 +496,10 @@ pub fn download(m: &Shared, j: &Job, lanes: usize) -> Result<(PathBuf, String)> 
     let saved = saved.filter(|s| s.plan.tag == tag && s.plan.size == size);
     ensure!(
         !resume || saved.is_some(),
-        "Dữ liệu nguồn thay đổi. Đã dừng thử lại và giữ phần tải dở."
+        tr!(
+            "Dữ liệu nguồn thay đổi. Đã dừng thử lại và giữ phần tải dở.",
+            "Source changed. Retries stopped and partial download kept."
+        )
     );
     let existing = saved.as_ref().map_or(0, |r| r.snapshot().iter().sum());
     crate::space::check(j, &n, size, existing)?;
@@ -509,6 +546,22 @@ mod tests {
     }
     use super::*;
     #[test]
+    fn malformed_validators_do_not_enable_resume() {
+        let mut h = HeaderMap::new();
+        for tag in ["\"unfinished", "\"a\", \"b\"", "W/\"weak\"", "\"a b\""] {
+            h.insert(ETAG, HeaderValue::from_static(tag));
+            assert!(validator(&h).is_empty(), "{tag}");
+        }
+        h.insert(LAST_MODIFIED, HeaderValue::from_static("unknown"));
+        assert!(validator(&h).is_empty());
+        let date = "Sun, 06 Nov 1994 08:49:37 GMT";
+        h.insert(LAST_MODIFIED, HeaderValue::from_static(date));
+        assert_eq!(validator(&h), date);
+        h.insert(ETAG, HeaderValue::from_static("\"v1\""));
+        assert_eq!(validator(&h), "\"v1\"");
+    }
+
+    #[test]
     fn boundaries() {
         for size in [1, 13, 999_999, 100000001, u64::MAX] {
             for count in 1..=MAX_PARTS.min(size as usize) {
@@ -544,5 +597,7 @@ mod tests {
         assert!(valid_range(&h, 20, 30, 80));
         assert!(!valid_range(&h, 19, 30, 80));
         assert!(!valid_range(&h, 20, 30, 81));
+        h.append(CONTENT_RANGE, HeaderValue::from_static("bytes 10-19/80"));
+        assert!(!valid_range(&h, 20, 30, 80));
     }
 }

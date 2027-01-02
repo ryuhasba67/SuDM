@@ -1,6 +1,6 @@
 [package]
 name = "sudm"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2024"
 
 [dependencies]
@@ -16,6 +16,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 pdf-writer = "0.14"
 
 tiny_http = "0.12"
+httpdate = "1"
 reqwest = { version = "0.12", default-features=false, features=["blocking","rustls-tls"] }
 uuid = { version = "1", features = ["v4"] }
 directories = "6"
@@ -27,7 +28,7 @@ sha2 = "0.10"
 
 winrt-toast-reborn = "0.3.8"
 winreg = "0.55"
-windows-sys = {version="0.61", features=["Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_System_Com","Win32_System_LibraryLoader","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Ioctl","Win32_System_SystemInformation","Win32_System_Power","Win32_System_Shutdown","Win32_Security","Win32_System_Threading"]}
+windows-sys = {version="0.61", features=["Win32_NetworkManagement_IpHelper","Win32_Networking_WinSock","Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_System_Com","Win32_System_LibraryLoader","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Ioctl","Win32_System_SystemInformation","Win32_System_Power","Win32_System_Shutdown","Win32_Security","Win32_System_Threading"]}
 
 [build-dependencies]
 embed-resource = "2.5"

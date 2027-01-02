@@ -20,6 +20,49 @@ impl Drop for Work {
 }
 
 #[test]
+fn unversioned_ranges_never_mix_responses() -> Result<()> {
+    use crate::manager::{Input, Manager};
+    let work = Work::new();
+    let m = Manager::load(work.0.join("q.json"))?;
+    let j = {
+        let mut q = m.lock().unwrap();
+        q.settings.folder = work.0.clone();
+        q.add(Input {
+            url: "https://example.org/latest.bin".into(),
+            ..Default::default()
+        })?;
+        q.jobs[0].clone()
+    };
+    fs::create_dir_all(j.work())?;
+    let size = 1024 * 1024;
+    let ranges = Ranges::open(&j.work(), size, String::new(), 8, || Ok(()))?;
+    // The origin returns a different, equally long revision on each request.
+    let file = download_ranges(&m, &j, 8, "latest.bin", ranges, |r, i| {
+        let (start, end) = r.plan.bounds(i);
+        r.writer(i)?
+            .write_all(&vec![i as u8; (end - start) as usize])?;
+        r.advance(i, end - start);
+        Ok(())
+    })?;
+    let bytes = fs::read(file)?;
+    assert_eq!(bytes.len(), size as usize);
+    assert!(bytes.iter().all(|b| *b == bytes[0]));
+    assert_eq!(m.lock().unwrap().jobs[0].resumable, Some(false));
+    Ok(())
+}
+
+#[test]
+fn partial_200_is_rejected_even_when_the_length_matches_the_probe() {
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_LENGTH, HeaderValue::from_static("2"));
+    assert!(recovery::status(StatusCode::OK, &headers).is_ok());
+    headers.insert(CONTENT_RANGE, HeaderValue::from_static("bytes 0-1/4096"));
+    assert_eq!(probe_size(&headers), Some(4096));
+    assert!(recovery::status(StatusCode::OK, &headers).is_err());
+    assert!(recovery::status(StatusCode::PARTIAL_CONTENT, &headers).is_ok());
+}
+
+#[test]
 fn recovery_status_and_delays() {
     let mut hdr = HeaderMap::new();
     let failure = |code, h: &HeaderMap| {

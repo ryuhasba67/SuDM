@@ -91,13 +91,13 @@ impl Group {
 impl Target {
     pub fn label(self) -> &'static str {
         match self {
-            Keep => "Giữ nguyên",
+            Keep => tr!("Giữ nguyên", "Keep original"),
             Jpg => "JPG",
             Png => "PNG",
             Webp => "WebP",
             Pdf => "PDF",
-            Merge => "Gộp PDF",
-            Compress => "Nén nhẹ",
+            Merge => tr!("Gộp PDF", "Merge PDF"),
+            Compress => tr!("Nén nhẹ", "Compress"),
             Mp4 => "MP4",
             Mp3 => "MP3",
             Wav => "WAV",
@@ -155,7 +155,10 @@ fn wait_child(mut child: std::process::Child, j: &Job) -> Result<()> {
         if let Some(status) = child.try_wait()? {
             ensure!(
                 status.success(),
-                "Công cụ chuyển đổi không đọc được nguồn hoặc không ghi được kết quả."
+                tr!(
+                    "Công cụ chuyển đổi không đọc được nguồn hoặc không ghi được kết quả.",
+                    "The converter could not read the source or write the output."
+                )
             );
             return j.check();
         }
@@ -174,12 +177,15 @@ fn office(j: &Job, source: &Path, ext: &str, dir: &Path) -> Result<()> {
         .filter_map(std::env::var_os)
         .map(|p| PathBuf::from(p).join("LibreOffice/program/soffice.com"))
         .find(|p| p.is_file())
-        .context("Cần cài LibreOffice để chuyển đổi tài liệu.")?;
+        .context(tr!(
+            "Cần cài LibreOffice để chuyển đổi tài liệu.",
+            "Install LibreOffice to convert documents."
+        ))?;
     let input = dir.join(format!("result.{ext}"));
     fs::copy(source, &input)?;
     let profile = reqwest::Url::from_directory_path(dir.join("profile"))
         .ok()
-        .context("Đường dẫn tạm không hợp lệ")?;
+        .context(tr!("Đường dẫn tạm không hợp lệ", "Invalid temporary path"))?;
     let mut cmd = Command::new(exe);
     cmd.arg(format!("-env:UserInstallation={profile}")).args([
         "--headless",
@@ -209,11 +215,17 @@ pub fn run(m: &Shared, j: &Job, files: &[(PathBuf, String)], dir: &Path) -> Resu
                 Group::Video
             })
         })
-        .context("Định dạng nguồn không được hỗ trợ.")?;
+        .context(tr!(
+            "Định dạng nguồn không được hỗ trợ.",
+            "Unsupported source format."
+        ))?;
     ensure!(
         group.choices().contains(&j.convert),
-        "Định dạng nguồn đã thay đổi. Không thể đổi sang {}",
-        j.convert.label()
+        tr_format!(
+            "Định dạng nguồn đã thay đổi. Không thể đổi sang {}",
+            "Source format changed. Cannot convert to {}",
+            j.convert.label()
+        )
     );
     let dest = dir.join(j.convert.name("result", name));
     update(m, j, |x| {
@@ -230,8 +242,11 @@ pub fn run(m: &Shared, j: &Job, files: &[(PathBuf, String)], dir: &Path) -> Resu
     j.check()?;
     ensure!(
         dest.metadata().is_ok_and(|v| v.is_file() && v.len() > 0),
-        "Không tạo được tệp {}. Kiểm tra nguồn và dung lượng trống.",
-        j.convert.label()
+        tr_format!(
+            "Không tạo được tệp {}. Kiểm tra nguồn và dung lượng trống.",
+            "Could not create {}. Check the source and free space.",
+            j.convert.label()
+        )
     );
     Ok(dest)
 }

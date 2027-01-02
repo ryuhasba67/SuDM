@@ -22,7 +22,10 @@ fn show_folder_with(
     select: impl FnOnce(&Path) -> bool,
     open: impl FnOnce(&OsStr) -> Result<()>,
 ) -> Result<()> {
-    ensure!(dir.is_dir(), "Thư mục không tồn tại.");
+    ensure!(
+        dir.is_dir(),
+        tr!("Thư mục không tồn tại.", "Folder does not exist.")
+    );
     // Toast actions run on a fresh thread. The UI may already have initialized COM.
     let init = unsafe { CoInitialize(null()) };
     let selected = (init >= 0 || init == RPC_E_CHANGED_MODE)
@@ -59,7 +62,7 @@ pub fn open(job: &Job, file: bool) -> Result<()> {
     }
     ensure!(
         job.status == Status::Done && path.is_file(),
-        "Không tìm thấy tệp đã tải."
+        tr!("Không tìm thấy tệp đã tải.", "Downloaded file not found.")
     );
     let ext = path
         .extension()
@@ -94,9 +97,10 @@ pub fn open(job: &Job, file: bool) -> Result<()> {
             | "aac"
     ) {
         let yes = rfd::MessageDialog::new()
-            .set_title("Mở tệp đã tải?")
-            .set_description(format!(
+            .set_title(tr!("Mở tệp đã tải?", "Open downloaded file?"))
+            .set_description(tr_format!(
                 "Chỉ mở nếu bạn tin tưởng nguồn của tệp này.\n{}",
+                "Only open this file if you trust the source.\n{}",
                 job.name
             ))
             .set_buttons(rfd::MessageButtons::YesNo)
@@ -129,7 +133,10 @@ fn launch(path: &OsStr) -> Result<()> {
     };
     ensure!(
         result as isize > 32,
-        "Windows không mở được mục này. Hãy kiểm tra ứng dụng mặc định."
+        tr!(
+            "Windows không mở được mục này. Hãy kiểm tra ứng dụng mặc định.",
+            "Windows could not open the item. Check your default app."
+        )
     );
     Ok(())
 }
@@ -168,11 +175,21 @@ fn new_version(shared: Shared, version: String, changes: String, automatic: bool
         .text1(format!("SuDM {} → {version}", crate::update::VERSION))
         .text2(changes)
         .text3(if automatic {
-            "Đang tải bản mới. Bấm để xem tiến độ và mở lại SuDM."
+            tr!(
+                "Đang tải bản mới. Bấm để xem tiến độ và mở lại SuDM.",
+                "Downloading update. Click to see progress and restart SuDM."
+            )
         } else {
-            "Bấm để xem và tải bản mới."
+            tr!(
+                "Bấm để xem và tải bản mới.",
+                "Click to view and download the update."
+            )
         })
-        .action(Action::new("Xem cập nhật", "update", ""));
+        .action(Action::new(
+            tr!("Xem cập nhật", "View update"),
+            "update",
+            "",
+        ));
     ToastManager::new(ID)
         .on_activated(None, move |_| activate_update(&shared))
         .show(&toast)?;
@@ -183,13 +200,13 @@ fn show(shared: Shared, job: Job) -> Result<()> {
     let mut toast = Toast::new();
     toast
         .text1(if job.convert.needed(&format!("file.{}", job.source_ext)) {
-            format!("Hoàn tất · {}", job.convert.label())
+            tr_format!("Hoàn tất · {}", "Completed · {}", job.convert.label())
         } else {
-            "Tải xuống hoàn tất".into()
+            tr!("Tải xuống hoàn tất", "Download complete").into()
         })
         .text2(job.name.clone())
-        .action(Action::new("Mở tệp", "open", ""))
-        .action(Action::new("Mở thư mục", "folder", ""));
+        .action(Action::new(tr!("Mở tệp", "Open file"), "open", ""))
+        .action(Action::new(tr!("Mở thư mục", "Open folder"), "folder", ""));
     let fallback = shared.clone();
     ToastManager::new(ID)
         .on_activated(None, move |event| {
@@ -203,8 +220,11 @@ fn show(shared: Shared, job: Job) -> Result<()> {
             });
         })
         .on_failed(move |_| {
-            fallback.lock().unwrap().warning =
-                "Windows không hiển thị được thông báo hoàn tất.".into()
+            fallback.lock().unwrap().warning = tr!(
+                "Windows không hiển thị được thông báo hoàn tất.",
+                "Windows could not show a completion notification."
+            )
+            .into()
         })
         .show(&toast)?;
     Ok(())
@@ -221,8 +241,10 @@ pub fn start(m: Shared) -> std::sync::mpsc::Sender<Notice> {
         let result = unsafe { RoInitialize(1) }; // RO_INIT_MULTITHREADED
         for notice in rx {
             if result < 0 {
-                m.lock().unwrap().warning =
-                    format!("Windows không khởi tạo được thông báo · {result:#x}");
+                m.lock().unwrap().warning = tr_format!(
+                    "Windows không khởi tạo được thông báo · {result:#x}",
+                    "Windows could not initialize notifications · {result:#x}"
+                );
                 continue;
             }
             let sent = match notice {
@@ -234,7 +256,10 @@ pub fn start(m: Shared) -> std::sync::mpsc::Sender<Notice> {
                 } => new_version(m.clone(), version, changes, automatic),
             };
             if let Err(e) = sent {
-                m.lock().unwrap().warning = format!("Không gửi được thông báo Windows · {e}")
+                m.lock().unwrap().warning = tr_format!(
+                    "Không gửi được thông báo Windows · {e}",
+                    "Could not send Windows notification · {e}"
+                )
             }
         }
         if result >= 0 {

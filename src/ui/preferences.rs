@@ -22,6 +22,7 @@ pub(super) fn card(ui: &mut Ui, c: Palette, f: impl FnOnce(&mut Ui)) {
 }
 fn toggle(ui: &mut Ui, state: &mut bool, title: &str, desc: &str, c: Palette) {
     let (a, r) = ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::click());
+    focus_ring(&r, c);
     if ui.is_enabled() && r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         *state = !*state
     }
@@ -50,13 +51,13 @@ fn folder_row(ui: &mut Ui, title: &str, path: &mut PathBuf, optional: bool, c: P
             ui.allocate_exact_size(vec2(ui.available_width() - space, 32.), Sense::hover());
         ui.painter().rect_filled(a, 6., c.bg);
         let s = if path.as_os_str().is_empty() {
-            "Cùng thư mục với tệp tải".to_string()
+            tr!("Cùng thư mục với tệp tải", "Same folder as the download").to_string()
         } else {
             path.display().to_string()
         };
         clipped(ui.painter(), a.shrink(8.), &s, font(13.), c.sub);
         let (b, _) = ui.allocate_exact_size(vec2(78., 32.), Sense::hover());
-        if chip(ui, b, "folder", "Đổi", false, c).clicked()
+        if chip(ui, b, "folder", tr!("Đổi", "Edit"), false, c).clicked()
             && let Some(dest) = rfd::FileDialog::new().pick_folder()
         {
             *path = dest
@@ -64,12 +65,16 @@ fn folder_row(ui: &mut Ui, title: &str, path: &mut PathBuf, optional: bool, c: P
         if optional
             && ui
                 .button("×")
-                .on_hover_text("Dùng cùng thư mục với tệp tải")
+                .on_hover_text(tr!(
+                    "Dùng cùng thư mục với tệp tải",
+                    "Use the download folder"
+                ))
                 .clicked()
         {
             *path = PathBuf::new()
         }
     });
+    verification::free_space(ui, path, c);
 }
 impl Desktop {
     pub(super) fn settings(&mut self, ui: &mut Ui, r: Rect, c: Palette, s: &mut Settings) -> bool {
@@ -81,19 +86,26 @@ impl Desktop {
         p.rect_filled(rect(0., 0., rail, h), 0., c.side);
         p.vline(rail, 0.0..=h, Stroke::new(1_f32, c.line));
         mark(&p, pos2(32., 40.), "settings", 22., c.gold);
-        text(&p, pos2(57., 39.), "Cài đặt", bold(22.), c.fg);
+        text(
+            &p,
+            pos2(57., 39.),
+            tr!("Cài đặt", "Settings"),
+            bold(22.),
+            c.fg,
+        );
         let tabs = [
-            ("folder", "Thư mục"),
-            ("download", "Tải xuống"),
-            ("puzzle", "Trình duyệt"),
-            ("sliders-horizontal", "Nâng cao"),
-            ("refresh-cw", "Cập nhật"),
+            ("folder", tr!("Thư mục", "Folders")),
+            ("download", tr!("Tải xuống", "Downloads")),
+            ("puzzle", tr!("Trình duyệt", "Browser")),
+            ("sliders-horizontal", tr!("Nâng cao", "Advanced")),
+            ("refresh-cw", tr!("Cập nhật", "Updates")),
         ];
         for (i, (ic, title)) in tabs.iter().enumerate() {
             let a = rect(12., 86. + i as f32 * 45., rail - 24., 40.);
             let resp = ui
                 .interact(a, ui.id().with(("tab", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
+            focus_ring(&resp, c);
             let sel = self.page == i;
             if sel || resp.hovered() {
                 p.rect_filled(a, 8., if sel { c.tint } else { c.raised });
@@ -125,17 +137,17 @@ impl Desktop {
             ui.spacing_mut().item_spacing.y = 9.;
             match self.page {
                 0 => {
-                    heading(ui, "hard-drive", "Vị trí mặc định", c);
+                    heading(ui, "hard-drive", tr!("Vị trí mặc định", "Default locations"), c);
                     card(ui, c, |ui| {
-                        folder_row(ui, "Thư mục tải xuống", &mut s.folder, false, c);
+                        folder_row(ui, tr!("Thư mục tải xuống", "Download folder"), &mut s.folder, false, c);
                         ui.separator();
-                        folder_row(ui, "Thư mục tạm", &mut s.temp, true, c);
+                        folder_row(ui, tr!("Thư mục tạm", "Temporary folder"), &mut s.temp, true, c);
                         ui.separator();
-                        toggle(ui, &mut s.automatic, "Tự động phân loại tệp", "Áp dụng cho liên kết mới từ ứng dụng và tiện ích trình duyệt.", c);
+                        toggle(ui, &mut s.automatic, tr!("Tự động phân loại tệp", "Automatically organize files"), tr!("Áp dụng cho liên kết mới từ ứng dụng và tiện ích trình duyệt.", "Applies to new links from SuDM and the browser extension."), c);
                     });
                     ui.add_space(6.);
-                    heading(ui, "layers", "Danh mục tệp", c);
-                    hint(ui, "Ưu tiên danh mục khớp đầu tiên, từ trên xuống. Thay đổi chỉ áp dụng cho lượt tải mới.", c);
+                    heading(ui, "layers", tr!("Danh mục tệp", "File categories"), c);
+                    hint(ui, tr!("Ưu tiên danh mục khớp đầu tiên, từ trên xuống. Thay đổi chỉ áp dụng cho lượt tải mới.", "The first matching category wins. Changes apply to new downloads only."), c);
                     let mut swap = None;
                     card(ui, c, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.;
@@ -147,30 +159,31 @@ impl Desktop {
                             }
                             let y = a.center().y;
                             p.rect_filled(rect(a.left() + 3., y - 6., 12., 12.), 3., C::from_rgb(cat.color[0], cat.color[1], cat.color[2]));
-                            clipped(p, rect(a.left() + 30., y - 22., a.width() - 164., 23.), &cat.name, bold(14.), c.fg);
-                            let desc = format!("{} loại tệp    ·    {}", category::split(&cat.extensions).count(), s.folder.join(&cat.folder).display());
+                            clipped(p, rect(a.left() + 30., y - 22., a.width() - 164., 23.), category::display_name(&cat.name), bold(14.), c.fg);
+                            let desc = tr_format!("{} loại tệp    ·    {}", "{} file types    ·    {}", category::split(&cat.extensions).count(), s.folder.join(&cat.folder).display());
                             clipped(p, rect(a.left() + 30., y + 1., a.width() - 164., 20.), &desc, font(12.5), c.sub);
-                            if i > 0 && tool(ui, rect(a.right() - 128., y - 15., 30., 30.), "chevron-up", "Tăng ưu tiên", c) {
+                            if i > 0 && tool(ui, rect(a.right() - 128., y - 15., 30., 30.), "chevron-up", tr!("Tăng ưu tiên", "Move up"), c) {
                                 swap = Some((i, i - 1))
                             }
-                            if i + 1 < s.categories.len() && tool(ui, rect(a.right() - 96., y - 15., 30., 30.), "chevron-down", "Giảm ưu tiên", c) {
+                            if i + 1 < s.categories.len() && tool(ui, rect(a.right() - 96., y - 15., 30., 30.), "chevron-down", tr!("Giảm ưu tiên", "Move down"), c) {
                                 swap = Some((i, i + 1))
                             }
                             let edit = ui
                                 .interact(rect(a.left(), a.top(), a.width() - 142., a.height()), ui.id().with(("edit", i)), Sense::click())
                                 .on_hover_cursor(CursorIcon::PointingHand);
-                            if tool(ui, rect(a.right() - 64., y - 15., 30., 30.), "pencil", "Sửa danh mục", c) || edit.clicked() {
+                            focus_ring(&edit,c);
+                            if tool(ui, rect(a.right() - 64., y - 15., 30., 30.), "pencil", tr!("Sửa danh mục", "Edit category"), c) || edit.clicked() {
                                 self.edit = cat.clone();
                                 self.edit_folder = cat.folder.display().to_string();
                                 self.show(Dialog::Category(i));
                             }
-                            if tool(ui, rect(a.right() - 32., y - 15., 30., 30.), "trash", "Xóa danh mục", c) {
+                            if tool(ui, rect(a.right() - 32., y - 15., 30., 30.), "trash", tr!("Xóa danh mục", "Delete category"), c) {
                                 self.show(Dialog::DeleteCategory(i))
                             }
                         }
                         ui.add_space(12.);
                         let (a, _) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::hover());
-                        if chip(ui, rect(a.left(), a.top(), 159., 35.), "plus", "Thêm danh mục", false, c).clicked() {
+                        if chip(ui, rect(a.left(), a.top(), 159., 35.), "plus", tr!("Thêm danh mục", "Add category"), false, c).clicked() {
                             self.edit = Category {
                                 color: [230, 185, 122],
                                 ..Default::default()
@@ -178,7 +191,7 @@ impl Desktop {
                             self.edit_folder.clear();
                             self.show(Dialog::Category(s.categories.len()));
                         }
-                        if chip(ui, rect(a.right() - 184., a.top(), 184., 35.), "rotate-ccw", "Khôi phục mặc định", false, c).clicked() {
+                        if chip(ui, rect(a.right() - 184., a.top(), 184., 35.), "rotate-ccw", tr!("Khôi phục mặc định", "Restore defaults"), false, c).clicked() {
                             self.show(Dialog::Reset)
                         }
                     });
@@ -188,17 +201,17 @@ impl Desktop {
                     ui.add_space(10.);
                 }
                 1 => {
-                    heading(ui, "network", "Kết nối và chất lượng", c);
+                    heading(ui, "network", tr!("Kết nối và chất lượng", "Connections and quality"), c);
                     card(ui, c, |ui| {
                         Grid::new("options").spacing([40., 16.]).show(ui, |ui| {
-                            ui.label("Số luồng tối đa mỗi tệp");
+                            ui.label(tr!("Số luồng tối đa mỗi tệp", "Max connections per file"));
                             ui.add(Slider::new(&mut s.lanes, 1..=16));
                             ui.end_row();
-                            ui.label("Số tệp tải đồng thời");
+                            ui.label(tr!("Số tệp tải đồng thời", "Simultaneous downloads"));
                             ui.add(Slider::new(&mut s.parallel, 1..=6));
                             ui.end_row();
-                            ui.label("Độ phân giải video tối đa");
-                            let quality = |q| if q == 0 { "Tốt nhất".to_string() } else { format!("{q}p") };
+                            ui.label(tr!("Độ phân giải video tối đa", "Maximum video resolution"));
+                            let quality = |q| if q == 0 { tr!("Tốt nhất", "Best").to_string() } else { format!("{q}p") };
                             ComboBox::from_id_salt("quality").width(180.).selected_text(quality(s.quality)).show_ui(ui, |ui| {
                                 for q in [0, 480, 720, 1080, 1440, 2160] {
                                     ui.selectable_value(&mut s.quality, q, quality(q));
@@ -207,24 +220,24 @@ impl Desktop {
                             ui.end_row();
                         });
                         ui.separator();
-                        toggle(ui, &mut s.prefer_unmarked, "Ưu tiên video không watermark trên TikTok và Douyin", "Khi tải từ trang, dùng bản có dấu nếu không có bản khác.", c);
+                        toggle(ui, &mut s.prefer_unmarked, tr!("Ưu tiên video không watermark trên TikTok và Douyin", "Prefer watermark-free TikTok and Douyin videos"), tr!("Khi tải từ trang, dùng bản có dấu nếu không có bản khác.", "Use the watermarked version if it is the only one available."), c);
                     });
                     ui.add_space(8.);
-                    heading(ui, "monitor", "Hiển thị", c);
+                    heading(ui, "monitor", tr!("Hiển thị", "Display"), c);
                     card(ui, c, |ui| {
                         toggle(
                             ui,
                             &mut s.dialog,
-                            "Mở hộp thoại khi tải",
-                            "Theo dõi tốc độ và tiến độ của từng luồng. Ẩn hộp thoại vẫn tiếp tục tải.",
+                            tr!("Mở hộp thoại khi tải", "Show download dialog"),
+                            tr!("Theo dõi tốc độ và tiến độ của từng luồng. Ẩn hộp thoại vẫn tiếp tục tải.", "Track each connection. Hiding this dialog keeps downloads running."),
                             c,
                         );
                         ui.separator();
-                        toggle(ui, &mut s.notify, "Thông báo Windows khi tải xong", "Hiện các nút Mở tệp và Mở thư mục khi SuDM đang chạy.", c);
+                        toggle(ui, &mut s.notify, tr!("Thông báo Windows khi tải xong", "Notify when downloads finish"), tr!("Hiện các nút Mở tệp và Mở thư mục khi SuDM đang chạy.", "Show Open file and Open folder actions while SuDM is running."), c);
                     });
                 }
                 2 => {
-                    heading(ui, "puzzle", "Ghép nối trình duyệt", c);
+                    heading(ui, "puzzle", tr!("Ghép nối trình duyệt", "Pair browser"), c);
                     card(ui, c, |ui| self.connection(ui, c));
                 }
                 4 => {
@@ -232,22 +245,22 @@ impl Desktop {
                     card(ui, c, |ui| {
                         let mut m = self.manager.lock().unwrap();
                         let u=&mut m.updates;
-                        ui.label(if u.status.is_empty() {"Chưa kiểm tra bản mới."} else {u.status.as_str()});
+                        ui.label(if u.status.is_empty() {tr!("Chưa kiểm tra bản mới.", "No update check yet.")} else {u.status.as_str()});
                         ui.add_space(4.);
                         if u.available {
-                            if ui.button("Cập nhật SuDM").clicked() { u.show_dialog=true; }
-                        } else if ui.add_enabled(!u.busy,Button::new("Kiểm tra ngay")).clicked() {
+                            if ui.button(tr!("Cập nhật SuDM", "Update SuDM")).clicked() { u.show_dialog=true; }
+                        } else if ui.add_enabled(!u.busy,Button::new(tr!("Kiểm tra ngay", "Check now"))).clicked() {
                             u.request=Some(false);
                             u.show_dialog=true;
                         }
                     });
                     let news=self.manager.lock().unwrap().updates.changes.clone();
                     let (version,notes)=news.as_ref().map(|(v,n)|(v.as_str(),n.as_str()))
-                        .unwrap_or((crate::update::VERSION,crate::update::NOTES));
-                    heading(ui,"layers",&format!("Có gì mới trong {version}?"),c);
+                        .unwrap_or((crate::update::VERSION,crate::update::local_notes()));
+                    heading(ui,"layers",&tr_format!("Có gì mới trong {version}?", "What's new in {version}?"),c);
                     card(ui,c,|ui| {
                         ui.label(crate::update::summary(notes));
-                        ui.collapsing("Xem ghi chú đầy đủ",|ui| {
+                        ui.collapsing(tr!("Xem ghi chú đầy đủ", "Full release notes"),|ui| {
                             for line in notes.lines().map(str::trim).filter(|s|!s.is_empty()) {
                                 if line.starts_with('#') {
                                     ui.label(RichText::new(line.trim_start_matches('#').trim()).font(bold(14.)).color(c.gold));
@@ -257,35 +270,35 @@ impl Desktop {
                             }
                         });
                     });
-                    heading(ui,"sliders-horizontal","Cập nhật tự động",c);
+                    heading(ui,"sliders-horizontal",tr!("Cập nhật tự động", "Automatic updates"),c);
                     card(ui,c,|ui| {
-                        toggle(ui,&mut s.check_updates,"Thông báo khi có phiên bản mới","Kiểm tra khi khởi động, khi mở từ khay và mỗi 6 giờ.",c);
+                        toggle(ui,&mut s.check_updates,tr!("Thông báo khi có phiên bản mới", "Notify me about new versions"),tr!("Kiểm tra khi khởi động, khi mở từ khay và mỗi 6 giờ.", "Check at startup, on restore from the tray and every 6 hours."),c);
                         ui.separator();
                         ui.add_enabled_ui(s.check_updates, |ui| {
-                            toggle(ui,&mut s.auto_update,"Tự tải và cài khi thoát","SuDM kiểm tra SHA-256 trước khi cài. Thu xuống khay sẽ chưa cài.",c);
+                            toggle(ui,&mut s.auto_update,tr!("Tự tải và cài khi thoát", "Download automatically and install on exit"),tr!("SuDM kiểm tra SHA-256 trước khi cài. Thu xuống khay sẽ chưa cài.", "SuDM checks SHA-256 before installation. Minimizing to the tray will not install the update."),c);
                         });
                     });
-                    hint(ui,"Nguồn · GitHub ryuhasba67/SuDM. Sau khi cài, tải lại tiện ích trong trình duyệt.",c);
-                    ui.collapsing("Khi nào cần đăng nhập GitHub?",|ui| {
-                        ui.label("Bản công khai không cần đăng nhập.");
-                        hint(ui,"Nếu kho chuyển sang riêng tư, đăng nhập tài khoản có quyền đọc bằng PowerShell tại thư mục SuDM.",c);
+                    hint(ui,tr!("Nguồn · GitHub ryuhasba67/SuDM. Sau khi cài, tải lại tiện ích trong trình duyệt.", "Source · GitHub ryuhasba67/SuDM. Reload the browser extension after installation."),c);
+                    ui.collapsing(tr!("Khi nào cần đăng nhập GitHub?", "When do I need to sign in to GitHub?"),|ui| {
+                        ui.label(tr!("Bản công khai không cần đăng nhập.", "Public releases do not require sign-in."));
+                        hint(ui,tr!("Nếu kho chuyển sang riêng tư, đăng nhập tài khoản có quyền đọc bằng PowerShell tại thư mục SuDM.", "If the repository becomes private, use PowerShell in the SuDM folder to sign in with an account that has read access."),c);
                         ui.monospace(r".\bin\gh.exe auth login --hostname github.com --web");
                     });
                 }
                 _ => {
-                    heading(ui, "monitor", "Hệ thống", c);
+                    heading(ui, "monitor", tr!("Hệ thống", "System"), c);
                     card(ui, c, |ui| {
-                        toggle(ui,&mut s.startup,"Khởi động cùng Windows","Chạy SuDM ở khay hệ thống khi bạn đăng nhập Windows.",c);
+                        toggle(ui,&mut s.startup,tr!("Khởi động cùng Windows", "Start with Windows"),tr!("Chạy SuDM ở khay hệ thống khi bạn đăng nhập Windows.", "Start SuDM in the system tray when you sign in to Windows."),c);
                         ui.separator();
-                        toggle(ui,&mut s.close_to_tray,"Đóng xuống khay hệ thống","Nút X ẩn cửa sổ và giữ các lượt tải. Nhấp phải biểu tượng SuDM để thoát.",c);
+                        toggle(ui,&mut s.close_to_tray,tr!("Đóng xuống khay hệ thống", "Close to system tray"),tr!("Nút X ẩn cửa sổ và giữ các lượt tải. Nhấp phải biểu tượng SuDM để thoát.", "Close hides the window and keeps downloading. Right-click the tray icon to exit."),c);
                         ui.separator();
-                        toggle(ui, &mut s.awake, "Giữ máy hoạt động trong khi tải", "Yêu cầu Windows tránh tự ngủ trong lúc SuDM đang tải.", c);
+                        toggle(ui, &mut s.awake, tr!("Giữ máy hoạt động trong khi tải", "Keep PC awake during downloads"), tr!("Yêu cầu Windows tránh tự ngủ trong lúc SuDM đang tải.", "Ask Windows to prevent automatic sleep during downloads."), c);
                         ui.separator();
-                        toggle(ui, &mut s.ipv4, "Chỉ sử dụng IPv4", "Áp dụng cho các lượt tải mới và khi tiếp tục tải.", c);
+                        toggle(ui, &mut s.ipv4, tr!("Chỉ sử dụng IPv4", "Use IPv4 only"), tr!("Áp dụng cho các lượt tải mới và khi tiếp tục tải.", "Applies to new and resumed downloads."), c);
                         ui.separator();
-                        toggle(ui, &mut s.light, "Dùng giao diện sáng", "Tắt để dùng giao diện đen và vàng gold.", c);
+                        toggle(ui, &mut s.light, tr!("Dùng giao diện sáng", "Use light theme"), tr!("Tắt để dùng giao diện đen và vàng gold.", "Turn off to use the dark theme with gold accents."), c);
                     });
-                    heading(ui, "video", "Công cụ media", c);
+                    heading(ui, "video", tr!("Công cụ media", "Media tools"), c);
                     card(ui, c, |ui| {
                         for exe in ["yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "deno.exe"] {
                             let ok = crate::media::bin().join(exe).is_file();
@@ -298,7 +311,7 @@ impl Desktop {
                                 ui.label(exe);
                             });
                         }
-                        if ui.button("Mở thư mục công cụ").clicked() {
+                        if ui.button(tr!("Mở thư mục công cụ", "Open tools folder")).clicked() {
                             self.result(notice::folder(&crate::media::bin()));
                         }
                     });
@@ -306,12 +319,20 @@ impl Desktop {
             }
         });
         p.hline(rail..=w, h - 68., Stroke::new(1_f32, c.line));
-        let cancel = chip(ui, rect(w - 239., h - 52., 85., 35.), "", "Hủy", false, c).clicked();
+        let cancel = chip(
+            ui,
+            rect(w - 239., h - 52., 85., 35.),
+            "",
+            tr!("Hủy", "Cancel"),
+            false,
+            c,
+        )
+        .clicked();
         let save = chip(
             ui,
             rect(w - 143., h - 52., 114., 35.),
             "check",
-            "Lưu",
+            tr!("Lưu", "Save"),
             true,
             c,
         )

@@ -1,4 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+#[macro_use]
+mod language;
 mod browser;
 mod convert;
 mod direct;
@@ -32,7 +34,10 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
         || get("X-SuDM-Token") != m.lock().unwrap().token
         || (!get("Origin").is_empty() && !get("Origin").starts_with("chrome-extension://"))
     {
-        return (403, "Mã ghép nối không đúng".into());
+        return (
+            403,
+            tr!("Mã ghép nối không đúng", "Incorrect pairing code").into(),
+        );
     }
     let status = req.method() == &Method::Get && req.url() == "/status";
     let session = req.url() == "/browser/prompt";
@@ -46,7 +51,7 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
         let mut q = m.lock().unwrap();
         if q.extension_version.as_ref() != Some(&version) {
             if version != update::VERSION {
-                q.warning = "Tiện ích khác phiên bản hoặc quá cũ. Mở Tiện ích trình duyệt để kiểm tra thư mục.".into();
+                q.warning = tr!("Tiện ích khác phiên bản hoặc quá cũ. Mở Tiện ích trình duyệt để kiểm tra thư mục.", "Extension version mismatch. Check the folder under Browser extension.").into();
             }
             q.extension_version = Some(version);
         }
@@ -66,7 +71,7 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
         )
         || req.body_length().is_none_or(|s| s > limit)
     {
-        return (400, "Yêu cầu không hợp lệ".into());
+        return (400, tr!("Yêu cầu không hợp lệ", "Invalid request").into());
     }
     let mut body = String::new();
     if req
@@ -76,18 +81,22 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
         .is_err()
         || body.len() > limit
     {
-        return (400, "Dữ liệu không hợp lệ".into());
+        return (400, tr!("Dữ liệu không hợp lệ", "Invalid data").into());
     }
     if req.url() == "/formats" {
         let Ok(input) = serde_json::from_str::<Input>(&body) else {
-            return (400, "Thiếu liên kết".into());
+            return (400, tr!("Thiếu liên kết", "Missing URL").into());
         };
         let ipv4 = m.lock().unwrap().settings.ipv4;
         return match media::formats(&input.url, ipv4) {
             Ok(list) => (200, list),
             Err(_) => (
                 422,
-                "Chưa dò được chất lượng. Bạn vẫn có thể dùng nút tải thường.".into(),
+                tr!(
+                    "Chưa dò được chất lượng. Bạn vẫn có thể dùng nút tải thường.",
+                    "Could not detect quality. You can still use the normal download button."
+                )
+                .into(),
             ),
         };
     }
@@ -104,17 +113,20 @@ fn request(req: &mut Request, m: &Shared) -> (u16, String) {
             && body.len() <= items.len() * 20000
         {
             return match m.lock().unwrap().prompt(items) {
-                Ok(()) => (202, "Xác nhận tải trong SuDM".into()),
+                Ok(()) => (
+                    202,
+                    tr!("Xác nhận tải trong SuDM", "Confirm download in SuDM").into(),
+                ),
                 Err(e) => (409, e.to_string()),
             };
         }
     } else if let Ok(input) = serde_json::from_str::<Input>(&body) {
         return match m.lock().unwrap().add(input) {
-            Ok(()) => (200, "Đã thêm vào SuDM".into()),
+            Ok(()) => (200, tr!("Đã thêm vào SuDM", "Added to SuDM").into()),
             Err(e) => (400, e.to_string()),
         };
     }
-    (400, "Dữ liệu không hợp lệ".into())
+    (400, tr!("Dữ liệu không hợp lệ", "Invalid data").into())
 }
 fn bridge(m: Shared) -> bool {
     let Ok(server) = Server::http(ADDRESS) else {
@@ -127,7 +139,18 @@ fn bridge(m: Shared) -> bool {
         thread::spawn(move || {
             for mut req in server.incoming_requests() {
                 let (code, msg) = request(&mut req, &m);
-                let _ = req.respond(Response::from_string(msg).with_status_code(code));
+                let mut response = Response::from_string(msg).with_status_code(code);
+                if code == 200 && req.url() == "/status" {
+                    let language = if m.lock().unwrap().settings.english {
+                        "en"
+                    } else {
+                        "vi"
+                    };
+                    response.add_header(
+                        tiny_http::Header::from_bytes("Content-Language", language).unwrap(),
+                    );
+                }
+                let _ = req.respond(response);
             }
         });
     }
@@ -137,7 +160,7 @@ fn start() -> Result<()> {
     let dir = directories::BaseDirs::new()
         .map(|d| d.data_local_dir().to_owned())
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from))
-        .context("Không tìm thấy AppData")?
+        .context(tr!("Không tìm thấy AppData", "AppData not found"))?
         .join("SuDM");
     fs::create_dir_all(&dir)?;
     let lock = fs::OpenOptions::new()
@@ -149,12 +172,15 @@ fn start() -> Result<()> {
         if matches!(e, std::fs::TryLockError::WouldBlock) && shell::restore_existing() {
             return Ok(());
         }
-        return Err(e).context("SuDM đang chạy. Hãy mở cửa sổ hiện có.");
+        return Err(e).context(tr!(
+            "SuDM đang chạy. Hãy mở cửa sổ hiện có.",
+            "SuDM is running. Open the existing window."
+        ));
     }
     let m = Manager::load(dir.join("queue.json"))?;
     let failure = dir.join("update-error.txt");
     if failure.exists() {
-        m.lock().unwrap().warning="Chưa cài được bản mới. Kiểm tra quyền ghi và đóng các công cụ đang chạy trước khi thử lại.".into();
+        m.lock().unwrap().warning=tr!("Chưa cài được bản mới. Kiểm tra quyền ghi và đóng các công cụ đang chạy trước khi thử lại.", "Could not install the update. Check write permissions and close running tools before retrying.").into();
         let _ = fs::remove_file(failure);
     }
     m.lock().unwrap().settings.startup = shell::starts_with_windows();
