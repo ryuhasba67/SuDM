@@ -84,6 +84,10 @@ Người dùng dự kiến cài bản mới nhất rồi mới phản hồi. M�
 - [x] Chuyển từng MP4 được hỗ trợ qua tab khi người dùng bật tải tệp cần đăng nhập. Thử trên Edge với video tự tạo và cầu nối mô phỏng.
 - [ ] Xác nhận tải video được phép sử dụng trong phiên đăng nhập thật, gồm chuyển bài và liên kết hết hạn.
 
+## 0.3.9 · Nút tải nhanh TikTok
+
+- [x] Nút tải nhanh dùng cùng nguồn với dòng đang trỏ trong menu. Đã thử bấm sớm, chuyển bài và nhiều video tải trước.
+
 ## Quyết định về phạm vi
 
 - **Torrent và Magnet** đã loại khỏi kế hoạch phát triển SuDM.

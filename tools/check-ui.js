@@ -1111,6 +1111,54 @@ expect(!ttRows[2].textContent.includes("Chuyến đi mùa hè") &&
   !ttRows[2].querySelector(".media-title").textContent.includes("tiktok.com"), "No false caption or host as video name");
 playbackCheck.remove();
 expect((await clickVideo()).url === tiktokUrl, "TikTok player uses its own playback source");
+// Compare the actual menu click with a quick click, with competing preloads and a stale playAddr.
+const renewed = tiktokUrl.replace("sample", "renewed");
+const originalEntries = mediaEntries;
+mediaEntries = [item(otherUrl, "Video", 9000), item(renewed + "&item_id=456", "Video", 800),
+  item(renewed, "Video", 600, "", "video/mp4")];
+const quick = await clickVideo();
+expect(quick.url === renewed && quick.caption === "Chuyến đi mùa hè" && quick.size === 600,
+  "Quick TikTok download follows the named source with its current signed URL");
+const namedRow = (await openVideoMenu()).find((button) => button.title === "Chuyến đi mùa hè");
+expect(namedRow && namedRow.textContent.includes("600 B"), "Named menu row carries the same playback size");
+namedRow.onclick({isTrusted:true});
+await settle();
+expect(sent.url === quick.url && sent.caption === quick.caption && sent.size === quick.size,
+  "One tap and the titled row send the very same video");
+hideCallback();
+mediaEntries = [item(otherUrl, "Video", 9000)];
+events.performance = {getEntriesByType: () => [{name:renewed}, {name:otherUrl}, {name:tiktokUrl, responseStatus:403}]};
+expect((await clickVideo()).url === renewed, "Reloaded extension recovers only the matching resource");
+events.performance = null;
+clip.src = "https://www.tiktok.com/aweme/v1/play/";
+expect((await clickVideo()).url === tiktokUrl, "Temporary player redirect cannot replace the titled MP4");
+clip.src = "blob:https://www.tiktok.com/demo";
+mediaEntries = originalEntries;
+// The first click can arrive before TikTok inserts the caption and playback details.
+data.remove();
+hover(110, 120);
+sent = null;
+const earlyClick = root.querySelector("#go").onclick({ isTrusted: true });
+await settle();
+expect(!sent, "Do not send the page URL while the named source is still loading");
+doc.body.append(data);
+hideCallback();
+await earlyClick;
+expect(sent?.url === tiktokUrl && sent.caption === "Chuyến đi mùa hè", "Wait for the named row on the first click");
+hideCallback();
+const normalSend = overlayApi.runtime.sendMessage;
+let finishList;
+overlayApi.runtime.sendMessage = (msg) => msg.action === "list" ?
+  new Promise((resolve) => finishList = resolve) : normalSend(msg);
+hover(110, 120);
+sent = null;
+const pendingClick = root.querySelector("#go").onclick({isTrusted:true});
+pageLocation.href = "https://www.tiktok.com/@demo/video/456";
+finishList(mediaEntries);
+await pendingClick;
+expect(!sent, "A quick click cannot target the next TikTok post after navigation");
+pageLocation.href = "https://www.tiktok.com/@demo/video/123?from=test";
+overlayApi.runtime.sendMessage = normalSend;
 const tabPage = pageLocation.href;
 api.tabs.get = async (id) => ({id, url: pageLocation.href});
 api.tabs.connect = (id, { name, frameId }) => {

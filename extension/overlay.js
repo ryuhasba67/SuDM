@@ -316,9 +316,10 @@
         } catch { /* Use the live player while the document is loading. */ }
       }
     }
-    const url = src || detail?.video?.playAddr;
+    const url = tiktokMedia(webUrl(src)) ? src : detail?.video?.playAddr;
     if (!tiktokMedia(webUrl(url))) return;
     const entry = item(url, "Video", 0, "", "video/mp4");
+    entry.postId = id;
     const desc = post?.querySelector('[data-e2e="video-desc"],[data-e2e="browse-video-desc"]')?.textContent ||
       detail?.desc;
     if (typeof desc === "string") {
@@ -472,12 +473,57 @@
       hide();
     }, error ? 3200 : 950);
   }
-  go.onclick = (e) => {
-    if (e.isTrusted && current?.isConnected) download([primary()]);
+  function videoOwner(u) {
+    return ["aweme_id", "item_id", "video_id"].map((key) => u.searchParams.get(key))
+      .find((value) => /^\d+$/.test(value));
+  }
+  // TikTok can replace the signed address between loading the post and playing it.
+  // Match only the same media path. Other MP4s in the tab can belong to the next posts.
+  function tiktokPlayback(active, entries) {
+    const target = webUrl(active?.url);
+    if (!tiktokMedia(target) || !active.caption) return active;
+    function matches(url) {
+      const u = webUrl(url);
+      if (!tiktokMedia(u) || u.pathname !== target.pathname || /^audio/i.test(u.searchParams.get("mime_type"))) return false;
+      const owner = videoOwner(u);
+      return !owner || !active.postId || owner === active.postId;
+    }
+    const cached = entries.find((e) => e.kind === "Video" && e.mode === "direct" &&
+      !e.mime?.startsWith("audio/") && matches(e.url));
+    if (cached) return { ...active, ...cached, caption: active.caption };
+    // Playback may predate the extension's network cache after a reload.
+    const resources = window.performance?.getEntriesByType("resource");
+    const recent = resources?.findLast((r) => (!r.responseStatus || r.responseStatus < 300) && matches(r.name));
+    return recent ? { ...active, url: recent.name } : active;
+  }
+  async function loadChoices(waitForTitle = false) {
+    const request = ++menuRequest;
+    const path = location.pathname;
+    let entries;
+    try {
+      entries = await chrome.runtime.sendMessage({ action: "list" });
+    } catch { /* Direct sources are still available. */ }
+    // A newly mounted player can expose only the page URL for a few frames.
+    for (let attempt = 0; request === menuRequest && current?.isConnected; attempt++) {
+      if (location.pathname !== path) return hide();
+      const active = primary();
+      if (!waitForTitle || active?.caption || attempt === 8) {
+        return options(entries || [], active);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  go.onclick = async (e) => {
+    if (!e.isTrusted || locked || !current?.isConnected) return;
+    if (!tiktokPlayer(current)) return download([primary()]);
+    const choices = await loadChoices(true);
+    if (!choices) return;
+    // Only the current row belongs to this player, regardless of the menu's sort order.
+    return download([choices.find((choice) => choice.current)?.entry]);
   };
-  function options(entries) {
+  function options(entries, sourceEntry) {
     const picture = !remote && isPicture(current);
-    const active = primary();
+    const active = tiktokPlayer(current) ? tiktokPlayback(sourceEntry, entries) : sourceEntry;
     const network = new Map(entries.map((entry) => [entry.url, entry]));
     const choices = new Map();
     function add(entry, el) {
@@ -493,7 +539,7 @@
         playing(el) && sudmText("Đang phát", "Playing"),
         entry.name.match(/\.([a-z0-9]{2,5})$/i)?.[1].toUpperCase(),
       ].filter(Boolean);
-      choices.set(entry.url, { entry, filename: cached?.filename || entry.filename, meta });
+      choices.set(entry.url, { entry, current: entry.url === active?.url, filename: cached?.filename || entry.filename, meta });
     }
     if (!picture) add(active, current);
     if (!remote && current.localName === "video") {
@@ -530,7 +576,7 @@
     }
     return [...choices.values()];
   }
-  // Only rank existing menu rows. Never rewrite a signed URL or change the main button.
+  // Sorting the menu never changes the quick download target.
   function videoMenuOrder(choices) {
     const here = webUrl(location.href);
     if (!here || (current?.localName !== "video" && !remote) ||
@@ -542,8 +588,7 @@
     function group({ entry, filename }) {
       const u = webUrl(entry.url);
       if (!u || entry.kind !== "Video") return groups.other;
-      const owner = ["aweme_id", "item_id", "video_id"].map((key) => u.searchParams.get(key))
-        .find((value) => /^\d+$/.test(value));
+      const owner = videoOwner(u);
       if (id && owner && owner !== id) return groups.unrelated;
       const name = u.pathname + "/" + (filename || entry.filename || "");
       let clean = false;
@@ -569,7 +614,7 @@
     choices = videoMenuOrder(choices);
     menu.replaceChildren();
     if (hint) make("div", menu).textContent = hint;
-    const target = choices.find((choice) => choice.meta[0] === sudmText("Đang trỏ", "Current"))?.entry || choices[0]?.entry;
+    const target = choices.find((choice) => choice.current)?.entry || choices[0]?.entry;
     if (target && target.kind !== "Ảnh") {
       const quality = make("button", menu, "quality");
       quality.type = "button";
@@ -611,13 +656,13 @@
         updateBatch();
       };
     }
-    for (const { entry, filename, meta } of choices) {
+    for (const { entry, filename, meta, current: isCurrent } of choices) {
       const number = (counts.get(entry.kind) || 0) + 1;
       counts.set(entry.kind, number);
       const name = mediaLabel({ ...entry, filename }, number);
       const row = make("div", menu);
       row.className = "choice";
-      if (meta[0] === sudmText("Đang trỏ", "Current")) row.setAttribute("aria-current", "true");
+      if (isCurrent) row.setAttribute("aria-current", "true");
       if (choices.length > 1) {
         const check = make("input", row);
         check.type = "checkbox";
@@ -647,17 +692,12 @@
   more.onclick = async (e) => {
     if (!e.isTrusted || locked || !current) return;
     if (!menu.hidden) return closeMenu();
-    const request = ++menuRequest;
     menu.textContent = sudmText("Đang tìm nguồn…", "Finding sources…");
     menu.hidden = false;
     more.setAttribute("aria-expanded", "true");
     place();
-    let entries;
-    try {
-      entries = await chrome.runtime.sendMessage({ action: "list" });
-    } catch { /* Direct sources are still available. */ }
-    if (request !== menuRequest || !current?.isConnected) return;
-    renderMenu(options(entries || []));
+    const choices = await loadChoices();
+    if (choices && !menu.hidden) renderMenu(choices);
   };
   window.addEventListener("pointerdown", (event) => {
     if (current && !locked && !event.composedPath().includes(host)) reset();

@@ -1,5 +1,25 @@
 # Tiến độ Su Download Manager
 
+## 02/01/2027 · Chuẩn bị phát hành SuDM 0.3.9
+
+- Đồng bộ phiên bản ứng dụng, tiện ích, tài nguyên Windows, tài liệu và workflow cho v0.3.9 trên nền main v0.3.8. Chỉ sửa cách chọn nguồn của nút nhanh TikTok trong tiện ích.
+- Đạt `cargo fmt --check`, `cargo clippy --release --locked --offline --all-targets -- -D warnings`, `cargo test --release --locked --offline` (94 đạt, 22 bỏ qua mặc định), 6 bài `media_fixture -- --ignored`, `tools/test-windows.ps1` (5/5), Deno check và run tools/check-ui.js, `tools/package.ps1 -Offline`, `tools/test-update.ps1` (5/5) và `git diff --check`. EXE và manifest cùng 0.3.9. ZIP trên máy có SHA-256 `A030B1A8506F07ED12FD6E344E0F56B18912708E9DB92D8AE17C7CA65A53E238`.
+- Thử trên Edge với tiện ích đã đóng gói, bấm nút nhanh trước rồi chọn dòng có tên trong menu. Cả hai cùng URL, đúng tiêu đề và SHA-256 mẫu 42.362.470 byte, mỗi lần chỉ mở một yêu cầu qua cầu nối mô phỏng. Chưa thử video thật trong phiên cá nhân. Tiếp theo kiểm tra GitHub Actions, bản Latest và gói chính thức.
+
+## 02/01/2027 · Bản thử nút tải nhanh TikTok trên nền 0.3.8
+
+- Người dùng xác nhận dòng đúng là dòng có tên bài đăng. Nút nhanh và menu nổi dùng chung danh sách và cùng dòng đang trỏ. Khi bấm sớm, nút đợi tối đa 800 ms để nhận tiêu đề, hủy kết quả nếu đổi bài trong lúc quét. Ưu tiên địa chỉ phát của cùng đường dẫn media đã ghi nhận trong tab, bỏ qua âm thanh và ID bài khác. Không chọn theo số thứ tự hoặc dung lượng. Chỉ thay extension/overlay.js trong tiện ích.
+- Tái hiện với liên kết khai báo bị giả lập hết hạn và liên kết thực phát còn hiệu lực. Trước sửa nút nhanh gặp 403, sau sửa dùng đúng địa chỉ cùng video. Thử Edge headless và DevTools trên trang TikTok đã báo, thay dữ liệu MP4 bằng mẫu tự tạo 42.362.470 byte, thêm 7 nguồn khác và mô phỏng cầu nối. Bấm dòng có tiêu đề rồi bấm icon ở mã nguồn và thử ngược lại trên bản đóng gói. Mỗi cách có đúng một prompt, tên đúng, cùng URL cho HEAD và GET, SHA-256 khớp mẫu. Kịch bản ở target/qa-tiktok/compare.cjs và verify-quick.cjs. Chưa xác nhận nguyên nhân cụ thể trong hồ sơ người dùng hoặc tải nội dung thật qua phiên đăng nhập.
+- Đạt Deno check và run tools/check-ui.js, gồm bấm sớm, đổi bài và so khớp dòng có tên. Đạt `cargo fmt --check`, `cargo test --release --locked --offline` (94 đạt, 22 bỏ qua), `cargo build --release --locked --offline` qua bản sao tools/package.ps1 -Draft -Offline và `git diff --check`. EXE và tiện ích 0.3.8. ZIP tại dist/test-quick-tiktok-038 khớp 24/24 tệp, SHA-256 `6275C997C6F7520ABC27728A9AEDF32B7C851FEC60057AB428328A9C35561360`. EXE thử --tray khi có ứng dụng đang chạy thoát mã 0.
+- Bản thử riêng, chưa phát hành, giữ nguyên Products và ứng dụng đang chạy. Thử tiếp bằng cách tắt tiện ích cũ, nạp dist/test-quick-tiktok-038/SuDM/extension, ghép nối và bật lại tải tệp cần đăng nhập trên TikTok, làm mới tab rồi bấm biểu tượng tải.
+
+## 02/01/2027 · Đã phát hành và bàn giao SuDM v0.3.8
+
+- Đã đẩy đồng thời main và tag v0.3.8 lên ryuhasba67/SuDM, cùng commit `c1b215a3f0f23e8750338b451ba0b0499fbc4130`. [GitHub Actions](https://github.com/ryuhasba67/SuDM/actions/runs/53250206522) đạt toàn bộ bước, gồm kiểm thử Windows, Deno, media, đóng gói, cài đặt, khôi phục và kiểm tra SHA-256. [GitHub Release](https://github.com/ryuhasba67/SuDM/releases/tag/v0.3.8) công bố lúc 11 giờ 54 phút 10 giây theo giờ Việt Nam, API releases/latest xác nhận v0.3.8 ổn định. Workflow có cảnh báo actions/checkout@v4 đang được chạy bằng Node 24 thay cho Node 20.
+- Thử tiện ích 0.3.8 build trên máy bằng Edge headless ở 125%, trang TikTok thật, video tự tạo và cầu nối mô phỏng. Nút nổi và nút cạnh tiêu đề đều chuyển đúng SHA-256 mẫu 42.362.470 byte. Ảnh ở target/qa-tiktok/release038.png. Chưa xác minh tải nội dung gốc qua tài khoản TikTok cá nhân.
+- Dùng `gh release download v0.3.8` lấy SuDM-Windows-x64.zip (260.065.738 byte) vào dist/0.3.8. SHA-256 GitHub, ZIP tải về và ZIP trong D:\Suihm\Products\SuDM đều là `27FCF9269B1EBFCD09CE099BB4009AC1F4EDA870BD9F2509137BA14766D2698B`. EXE và manifest đều 0.3.8. SHA-256 EXE `5865662A2B4A4F2D495F589EB74EFF02DA652B999E9DD333CC4D3852138F0BDE` khớp ZIP, bản giải nén và Products. Đã đối chiếu đủ 24/24 tệp ở từng thư mục với ZIP chính thức và kiểm tra mã tiện ích khớp nguồn sau khi chuẩn hóa xuống dòng.
+- Đạt `update::tests::packaged_update --ignored` với gói cục bộ và gói GitHub trong thư mục thử riêng. Dùng tools/install-update.ps1 nâng cấp bản sao 0.3.7, xác minh đủ 24 tệp trước và sau khi thay đúng thư mục Products. Bản dự phòng tại `target/stable-038-a9cc976e-7a49-42a2-a6ac-18448da3a7cb/SuDM-0.3.7`. Chạy thử SuDM.exe 0.3.8 với --tray khi đang có 0.3.7, tiến trình mới thoát mã 0, tiến trình cũ vẫn phản hồi. Chưa thử mở giao diện 0.3.8 độc lập trên hồ sơ thật. Tiếp tục bằng **Cập nhật và mở lại** trong ứng dụng đang chạy, tải lại tiện ích 0.3.8 và làm mới các tab TikTok.
+
 ## 02/01/2027 · Chuẩn bị phát hành SuDM 0.3.8
 
 - Đồng bộ phiên bản desktop, tiện ích, tài liệu, tài nguyên EXE và workflow cho tag v0.3.8 trên nền main v0.3.7. Sửa nút tải, tiêu đề và cách chuyển MP4 trực tiếp từ tab TikTok như mô tả bên dưới.
