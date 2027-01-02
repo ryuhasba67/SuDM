@@ -529,13 +529,14 @@ doc.createElement = (name) => {
 const listeners = {};
 const events = { addEventListener: (key, fn) => listeners[key] = fn };
 events.top = events;
-let onTopMessage, hideCallback, mediaEntries = [];
+let onTopMessage, hideCallback, mediaEntries = [], onTabConnect, tabFetch;
 const sentItems = [];
 let changeOverlay;
 const overlayApi = {
   storage: { local: { get: async () => local }, onChanged: {addListener(fn) { changeOverlay = fn; }} },
   runtime: {
     id: api.runtime.id,
+    onConnect: {addListener(fn) { onTabConnect = fn; }},
     onMessage: {
       addListener(fn) {
         onTopMessage = fn;
@@ -596,6 +597,7 @@ installOverlay(
     if (id) hideCallback = null;
   },
   async (url, opts) => {
+    if (tabFetch) return tabFetch(url, opts);
     detailCalls++;
     expect(new URL(url, pageLocation).searchParams.get("aweme_id") === "123" && opts.mode === "same-origin", "Only request current Douyin video");
     return { json: async () => ({ aweme_detail: {
@@ -1069,6 +1071,124 @@ root.querySelector(".choice button").onclick({ isTrusted: true });
 await new Promise((resolve) => setTimeout(resolve, 0));
 expect(sent.url === mediaEntries[1].url, "Douyin fallback prefers watermark=0");
 hideCallback();
+// TikTok paints the player through a transparent video below a separate controls layer.
+pageLocation.href = "https://www.tiktok.com/@demo/video/123?from=test";
+post.dataset.e2e = "recommend-list-item-container";
+clip.style.opacity = "0";
+clip.src = "blob:https://www.tiktok.com/demo";
+doc.elementsFromPoint = () => [cover, clip, post, doc.body];
+hover(110, 120);
+expect(raised && px("left") >= 0 && px("left") < 320, "TikTok overlay inside the player despite external controls");
+const tiktokUrl = "https://v16-webapp-prime.tiktok.com/video/tos/region/bucket/abc/?mime_type=video_mp4&signature=sample";
+const otherUrl = tiktokUrl.replace("/abc/", "/xyz/");
+const data = doc.createElement("script");
+const playbackCheck = doc.createElement("video");
+playbackCheck.src = "https://sf16-website-login.neutral.ttwstatic.com/obj/tiktok_web/playback1.mp4";
+doc.body.append(playbackCheck);
+data.id = "__UNIVERSAL_DATA_FOR_REHYDRATION__";
+data.textContent = JSON.stringify({ __DEFAULT_SCOPE__: { "webapp.video-detail": { itemInfo: {
+  itemStruct: { id: "123", desc: "Chuyến đi mùa hè", video: { playAddr: tiktokUrl,
+    bitrateInfo: [{PlayAddr:{UrlList:[tiktokUrl.replace("/abc/", "/hd/")]}}] } },
+} } } });
+doc.body.append(data);
+mediaEntries = [item(otherUrl, "Video", 400), item(tiktokUrl, "Video", 600), item(playbackCheck.src),
+  item(tiktokUrl.replace("/abc/", "/hd/").replace("sample","renewed"), "Video", 900)];
+const scanTikTok = () => new Promise((resolve) => onTopMessage(
+  {action: "scan"}, {id: "sudm"}, resolve,
+));
+const ttList = await scanTikTok();
+chrome.tabs.query = async () => [{id: 4, url: pageLocation.href}];
+chrome.tabs.sendMessage = async () => ttList;
+chrome.runtime.sendMessage = async (msg) => msg.action === "list" ? mediaEntries : {ok: true};
+await scan();
+selectTab(1);
+const ttRows = [...popup.querySelectorAll("#entries .row")];
+expect(ttRows[0].querySelector(".media-title").textContent.includes("Chuyến đi mùa hè") &&
+  ttRows[0].textContent.includes("600 B"), "Title and size for the exact TikTok stream");
+expect(ttRows.length === 3 && ttRows[1].textContent.includes("Chuyến đi mùa hè") &&
+  ttRows[1].textContent.includes("900 B"), "Match related bitrates and omit TikTok's internal playback check");
+expect(!ttRows[2].textContent.includes("Chuyến đi mùa hè") &&
+  !ttRows[2].querySelector(".media-title").textContent.includes("tiktok.com"), "No false caption or host as video name");
+playbackCheck.remove();
+expect((await clickVideo()).url === tiktokUrl, "TikTok player uses its own playback source");
+const tabPage = pageLocation.href;
+api.tabs.get = async (id) => ({id, url: pageLocation.href});
+api.tabs.connect = (id, { name, frameId }) => {
+  expect(id === 4 && frameId === 0, "Use only the selected main frame");
+  const ports = [0,1].map((index) => ({
+    name, sender: {id: "sudm"},
+    onMessage: {addListener(fn) {this.receive = fn;}},
+    onDisconnect: {addListener(fn) {this.close = fn;}},
+    postMessage(msg) {queueMicrotask(() => ports[1-index].onMessage.receive(structuredClone(msg)));},
+    disconnect() {queueMicrotask(() => ports[1-index].onDisconnect.close?.());},
+  }));
+  onTabConnect(ports[1]);
+  return ports[0];
+};
+const sendTikTok = (entry) => new Promise((resolve) => onWorkerMessage(
+  {action:"send", entries:[entry], tabId:4, sourcePage:tabPage},
+  {id:"sudm", url:"chrome-extension://sudm/popup.html", tab:{id:8,url:"chrome-extension://sudm/popup.html"}}, resolve,
+));
+const selectedVideo = {...ttList.find((e) => e.url === tiktokUrl), size:6};
+expect((await sendTikTok(selectedVideo)).ok && body.url === tiktokUrl, "Ordinary send with no site opt-in");
+prefs.sessionOrigins = [pageLocation.origin];
+let flow = [], received = "", prompt;
+tabFetch = async (url, opts) => {
+  expect(url === tiktokUrl && opts.credentials === "include" && opts.redirect === "error" &&
+    !JSON.stringify(opts).includes(prefs.token), "Only the selected stream in its page context");
+  flow.push(opts.method);
+  return new Response(opts.method === "HEAD" ? null : "abcdef",
+    {headers: {"Content-Type":"video/mp4", "Content-Length":"6"}});
+};
+sessionFetch = async (url, opts) => {
+  const action = url.split("/").pop();
+  flow.push(action);
+  if (action === "prompt") {
+    prompt = JSON.parse(opts.body);
+    return new Response("a".repeat(32), {status:202});
+  }
+  if (action === "poll") return new Response("b".repeat(32));
+  if (action === "data") received += new TextDecoder().decode(opts.body);
+  return new Response("");
+};
+expect((await sendTikTok(selectedVideo)).ok, "Accept selected TikTok video");
+await settle();
+expect(flow.join() === "HEAD,prompt,poll,GET,data,end" && received === "abcdef", "TikTok video transferred by the tab");
+expect(prompt.filename === "Chuyến đi mùa hè.mp4" && prompt.size === 6 &&
+  !JSON.stringify(prompt).includes("?"), "Title with no signed query sent to desktop");
+const transferVideo = tabFetch;
+tabFetch = async (url, opts) => {
+  const result = await transferVideo(url, opts);
+  if (opts.method === "GET") {
+    prefs.sessionOrigins = [];
+    await updateTop({sessionOrigins:{newValue:[]}}, "local");
+  }
+  return result;
+};
+flow = [];
+expect((await sendTikTok(selectedVideo)).ok, "Start TikTok transfer before opt-out");
+await settle();
+expect(flow.join() === "HEAD,prompt,poll,GET,fail", "Stop the file when the site opt-in is revoked");
+prefs.sessionOrigins = [pageLocation.origin];
+tabFetch = transferVideo;
+flow = [];
+api.tabs.get = async (id) => ({id, url:tabPage, incognito:true});
+expect(!(await sendTikTok(selectedVideo)).ok && !flow.length, "No TikTok transfer from a private tab");
+api.tabs.get = async (id) => ({id, url:tabPage.replace("123","456")});
+expect(!(await sendTikTok(selectedVideo)).ok && !flow.length, "Reject a stale popup after the tab changes");
+api.tabs.get = async (id) => ({id, url:tabPage});
+expect(!(await sendTikTok({...selectedVideo, size:7})).ok && flow.join() === "HEAD", "Check selected video length");
+flow = [];
+tabFetch = async () => new Response(null, {status:403});
+expect(!(await sendTikTok(selectedVideo)).ok && !flow.length, "Rejected tab probe never queues a broken direct link");
+tabFetch = sessionFetch = undefined;
+delete prefs.sessionOrigins;
+pageLocation.href = "https://www.tiktok.com/@demo/video/456";
+expect(!(await scanTikTok()).some((e) => e.url === tiktokUrl), "Ignore stale detail data after navigation");
+data.remove();
+clip.style.opacity = "";
+delete post.dataset.e2e;
+doc.elementsFromPoint = () => [clip, post, doc.body];
 pageLocation.href = "https://nottiktok.com/video/123";
 clip.src = "https://example.org/current.mp4?wm=1";
 expect((await openVideoMenu())[0].title === "current.mp4", "Unrelated sites keep the hovered item first");

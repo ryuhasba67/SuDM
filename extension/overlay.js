@@ -5,6 +5,9 @@
   const isPicture = (el) => el && !["video", "audio"].includes(el.localName);
   const dialogSelector = 'dialog[open],[role="dialog"],[aria-modal="true"]';
   const postSelector = 'article,[role="article"]';
+  const tiktok = () => location.origin === "https://www.tiktok.com";
+  const tiktokPlayer = (el) => el?.localName === "video" && tiktok() &&
+    el.closest('[data-e2e="feed-video"],[data-e2e="recommend-list-item-container"],.tiktok-web-player');
   function source(el) {
     if (!el) return;
     if (el.localName === "image") {
@@ -189,6 +192,10 @@
   const gap = 3;
   function position(r, w, h) {
     const dialog = current.closest(dialogSelector);
+    if (tiktokPlayer(current)) {
+      // Keep the button on the video, clear of TikTok's top-right menu.
+      return { x: clamp(r.left + 8, innerWidth - w), y: clamp(r.top + 8, innerHeight - h), outside: false };
+    }
     const right = clamp(r.right - w, innerWidth - w);
     const left = clamp(r.left, innerWidth - w);
     const top = clamp(r.top, innerHeight - h);
@@ -289,8 +296,46 @@
     }
     return item(location.href, "Trang");
   }
+  function tiktokSource(el) {
+    if (!tiktokPlayer(el)) return;
+    const post = el.closest(postSelector);
+    const link = post?.querySelector('a[href*="/video/"]');
+    const permalink = webUrl(link?.href);
+    const id = (permalink?.origin === location.origin ? permalink : location).pathname
+      .match(/^\/@[^/]+\/video\/(\d+)\/?$/)?.[1];
+    const src = source(el);
+    let detail;
+    // The initial JSON remains in the document when TikTok switches posts.
+    if (id && (link || playing(el) || document.querySelectorAll('article video').length === 1)) {
+      const script = document.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__");
+      if (script) {
+        try {
+          const scope = JSON.parse(script.textContent)?.__DEFAULT_SCOPE__;
+          const data = scope?.["webapp.video-detail"]?.itemInfo?.itemStruct;
+          if (data?.id === id) detail = data;
+        } catch { /* Use the live player while the document is loading. */ }
+      }
+    }
+    const url = src || detail?.video?.playAddr;
+    if (!tiktokMedia(webUrl(url))) return;
+    const entry = item(url, "Video", 0, "", "video/mp4");
+    const desc = post?.querySelector('[data-e2e="video-desc"],[data-e2e="browse-video-desc"]')?.textContent ||
+      detail?.desc;
+    if (typeof desc === "string") {
+      entry.caption = desc.replace(/\s+/g, " ").replace(/[\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 240);
+    }
+    if (detail) {
+      const video = detail.video;
+      const variants = [video?.playAddr, video?.downloadAddr, ...(video?.PlayAddrStruct?.UrlList || [])];
+      for (const rate of video?.bitrateInfo || []) variants.push(...(rate.PlayAddr?.UrlList || []));
+      entry.paths = [...new Set(variants.map(webUrl).filter(tiktokMedia).map((u) => u.pathname))];
+    }
+    return entry;
+  }
   function primary(el = current) {
     if (remote && el === current) return remote.primary;
+    const tik = tiktokSource(el);
+    if (tik) return tik;
     const src = source(el);
     if (isPicture(el)) return item(src, "Ảnh");
     const site = videoSite(webUrl(location.href));
@@ -584,7 +629,7 @@
       button.type = "button";
       button.append(mediaTitle(name));
       if (meta.length) make("small", button).textContent = meta.join(" · ");
-      button.title = filename || entry.name;
+      button.title = entry.caption || filename || entry.name;
       button.onclick = (event) => {
         if (event.isTrusted) download([entry]);
       };
@@ -670,15 +715,20 @@
         return false;
       }
       // elementsFromPoint also returns the feed underneath Facebook's comment dialog.
-      if (el.closest(dialogSelector) !== dialog || el.closest(postSelector) !== post) return false;
+      const playerLayer = tiktokPlayer(el) && r.width >= 96 && r.height >= 96;
+      if (el.closest(dialogSelector) !== dialog || ((post || !playerLayer) && el.closest(postSelector) !== post)) return false;
       if (el.closest("[inert]")) return false;
       if (!path.includes(el) && el.closest('[aria-hidden="true"]') !== top.closest('[aria-hidden="true"]')) return false;
       const style = getComputedStyle(el);
-      if (style.visibility === "hidden" || style.opacity === "0") return false;
+      if (style.visibility === "hidden" || (style.opacity === "0" && !playerLayer)) return false;
       const player = el.localName === "video" || el.localName === "audio";
       if (!player && (r.width < 48 || r.height < 48 || !webUrl(source(el)))) return false;
       const clip = visibleRect(el, r);
       return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
+    }
+    if (tiktok()) {
+      const player = stack.find((el) => tiktokPlayer(el) && hit(el));
+      if (player) return player;
     }
     for (const el of stack) {
       if (["video", "audio", "img", "image"].includes(el.localName) && hit(el)) return el;
@@ -854,7 +904,12 @@
     if (!enabled) reset();
   }
   preferences();
+  const transfers = new Set();
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes.token || changes.excludedSites?.newValue?.includes(topHost) ||
+      (changes.sessionOrigins && !changes.sessionOrigins.newValue?.includes(location.origin)))) {
+      for (const stop of transfers) stop();
+    }
     if (area === "local" && (changes.overlay || changes.excludedSites || changes.sudmEnglish)) return preferences();
   });
   window.addEventListener("click", (event) => {
@@ -862,6 +917,42 @@
     const link = event.composedPath().find((el) => el.localName === "a" && webUrl(el.href));
     if (link) chrome.runtime.sendMessage({ action: "browserLink", url: link.href }).catch(() => {});
   }, true);
+  // Only this tab has the player's request context. The worker keeps all bridge credentials.
+  chrome.runtime.onConnect?.addListener((port) => {
+    if (port.name !== "sudm-tiktok" || port.sender?.id !== chrome.runtime.id ||
+      window !== window.top || !tiktok() || excluded) return port.disconnect();
+    const abort = new AbortController();
+    function stop() {
+      if (!transfers.delete(stop)) return;
+      abort.abort();
+      port.disconnect();
+    }
+    transfers.add(stop);
+    port.onDisconnect.addListener(stop);
+    let reader;
+    port.onMessage.addListener(async ({ url, probe, path }) => {
+      try {
+        if (excluded) throw Error();
+        if (!reader) {
+          if (!tiktokMedia(webUrl(url)) || location.pathname !== path) throw Error();
+          const response = await fetch(url, {
+            method: probe ? "HEAD" : "GET", credentials: "include", redirect: "error",
+            cache: "no-store", signal: abort.signal,
+          });
+          const size = Number(response.headers.get("content-length"));
+          if (abort.signal.aborted || response.status !== 200 || response.redirected || !Number.isSafeInteger(size) || size <= 0 ||
+            !/^video\/mp4(?:;|$)/i.test(response.headers.get("content-type"))) throw Error();
+          if (!probe) reader = response.body.getReader();
+          port.postMessage({ size });
+          return;
+        }
+        const { value, done } = await reader.read();
+        port.postMessage(done ? { done } : { bytes: value.toBase64() });
+      } catch {
+        stop();
+      }
+    });
+  });
   chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     if (excluded) return respond(msg.action === "scan" ? [] : false);
     if (msg.action === "frameHover" || msg.action === "frameLeave") {
@@ -912,8 +1003,9 @@
       }
       if (el.localName === "source" && !["audio", "video"].includes(el.parentElement?.localName)) continue;
       const src = source(el);
+      if (tiktok() && tiktokTestClip(webUrl(src))) continue;
       const player = el.localName === "video" ? el : el.parentElement;
-      const entry = item(
+      const entry = tiktokSource(el) || item(
         src,
         classify(src) || (picture ? "Ảnh" : el.tagName === "AUDIO" || player?.localName === "audio" ? "Âm thanh" : "Video"),
       ) || (el.localName === "video" && (players.length === 1 || social(el.closest("a[href]")?.href)) ? primary(el) : null);

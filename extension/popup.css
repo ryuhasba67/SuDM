@@ -129,6 +129,14 @@ nav .on { color: var(--gold); box-shadow: inset 0 -2px; }
 }
 .media-title { display: flex; white-space: nowrap; }
 .media-title > span { overflow: hidden; text-overflow: ellipsis; }
+.caption .media-title > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.row:has(input:focus-visible) .caption .media-title > span { -webkit-line-clamp: unset; }
 #batch, #clearSelection { padding: 6px 10px; }
 #clearSelection { margin-left: auto; color: var(--muted); background: transparent; }
 #clearSelection:hover { color: var(--gold); }

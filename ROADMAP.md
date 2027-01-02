@@ -78,6 +78,12 @@ Người dùng dự kiến cài bản mới nhất rồi mới phản hồi. M�
 - [x] Kiểm tra ghi Registry của phiên Windows và bốn bài dùng máy chủ cục bộ. Cả 5 bài trong `tools/test-windows.ps1` đều đạt.
 - [ ] Thử rút mạng rồi nối lại, ghép tiện ích với ứng dụng trong hồ sơ thử và xác nhận tệp sau khi khởi động lại.
 
+## 0.3.8 · Tải video TikTok
+
+- [x] Hiện nút trên trình phát bị lớp điều khiển che. Ghép mô tả bài đăng với các nguồn video nhận diện được.
+- [x] Chuyển từng MP4 được hỗ trợ qua tab khi người dùng bật tải tệp cần đăng nhập. Thử trên Edge với video tự tạo và cầu nối mô phỏng.
+- [ ] Xác nhận tải video được phép sử dụng trong phiên đăng nhập thật, gồm chuyển bài và liên kết hết hạn.
+
 ## Quyết định về phạm vi
 
 - **Torrent và Magnet** đã loại khỏi kế hoạch phát triển SuDM.

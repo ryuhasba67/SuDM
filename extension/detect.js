@@ -42,6 +42,13 @@ function douyinStream(u) {
   const type = u.searchParams.get("mime_type");
   return type === "video_mp4" || type === "video/mp4";
 }
+function tiktokMedia(u) {
+  return u?.protocol === "https:" && !u.port && /^v\d+-webapp(?:-prime)?\.tiktok\.com$/i.test(u.hostname) &&
+    u.pathname.startsWith("/video/tos/");
+}
+function tiktokTestClip(u) {
+  return /(^|\.)ttwstatic\.com$/i.test(u?.hostname) && /\/playback\d+\.mp4$/i.test(u.pathname);
+}
 function leaf(value) {
   const name = (value || "").split(/[\\/]/).pop().replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, "").trim();
   if (name.length <= 255) return name;
@@ -97,12 +104,14 @@ function item(url, kind, size = 0, filename = "", mime = "") {
 }
 // Display labels only. Keep the complete URL and suggested filename for SuDM.
 function mediaLabel(entry, number) {
+  if (entry.caption) return entry.caption;
   if (entry.kind === "Trang") return sudmText("Video từ trang", "Page video");
   const name = entry.filename || entry.name || "";
   const stem = name.replace(/\.[a-z0-9]{1,15}$/i, "");
   const opaque = /^(?:[0-9_-]{8,}|[a-f0-9-]{20,}|[a-z0-9_-]{22,})$/i.test(stem) &&
     (/\d/.test(stem) || /[A-Z].*[a-z]/.test(stem));
   const prefix = displayKind(entry.kind) + " " + number;
+  if (!entry.filename && tiktokMedia(webUrl(entry.url))) return prefix;
   if (!stem || opaque || /^(index|master|playlist|videoplayback|download|blob|stream)$/i.test(stem)) {
     return prefix + name.slice(stem.length);
   }

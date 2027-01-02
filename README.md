@@ -1,4 +1,4 @@
-# Su Download Manager (SuDM) · 0.3.7
+# Su Download Manager (SuDM) · 0.3.8
 
 Trình quản lý tải cho Windows x64, giao diện tiếng Việt đen và vàng gold. SuDM dùng Rust để quản lý hàng đợi và tải tệp HTTP/HTTPS. Video từ trang web và playlist sử dụng yt-dlp, FFmpeg, FFprobe và Deno.
 
@@ -103,7 +103,7 @@ Chọn **Cập nhật và mở lại** để tải, kiểm tra SHA-256, giải n
 
 SuDM đọc bản phát hành từ `ryuhasba67/SuDM` qua HTTPS. Với bản công khai bạn không cần đăng nhập. Nếu kho riêng tư, SuDM dùng GitHub CLI đi kèm và cần tài khoản có quyền đọc. Để đăng nhập lần đầu, mở PowerShell trong thư mục chứa SuDM.exe và chạy `.\bin\gh.exe auth login --hostname github.com --web`. Thông tin xác thực do GitHub CLI quản lý. Ứng dụng không lưu token GitHub vào lịch sử tải.
 
-Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.3.7` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
+Khi phát hành, đồng bộ phiên bản trong Cargo.toml, assets/app.rc và extension/manifest.json, cập nhật Cargo.lock và đóng gói bằng `tools/package.ps1`. Trước khi build, viết thay đổi chính trên một dòng đầu trong `RELEASE.md`, dùng cùng nội dung cho ghi chú GitHub Release. Đăng bản ổn định dạng `vX.Y.Z`, đánh dấu Latest và đính kèm `SuDM-Windows-x64.zip`. Ứng dụng nhận cập nhật khi bản ổn định đã có ZIP. Riêng tag `v0.3.8` kích hoạt GitHub Actions để kiểm thử trên Windows, đóng gói, đối chiếu SHA-256 của tệp đã tải lên rồi công bố bản phát hành. Bản nháp và bản thử nghiệm được bỏ qua. SuDM xác minh SHA-256 do GitHub cung cấp, danh sách tệp và phiên bản EXE. Nếu thay đổi cấu trúc gói, cần cập nhật trước danh sách trong `tools/install-update.ps1`. Giữ thư mục cài đặt có quyền ghi và đủ chỗ cho ZIP, bản giải nén và bản cũ trong lúc thay thế.
 
 ## Sao lưu và phục hồi hàng đợi
 
@@ -121,7 +121,7 @@ Với một số lỗi truyền tệp HTTP trực tiếp, khi Windows báo mất
 
 - Nếu đã tải một phần, SuDM cần tệp tạm và mốc tiến độ hợp lệ, máy chủ hỗ trợ Range, kích thước và ETag mạnh trùng khớp. Chỉ khớp tên, dung lượng hoặc ngày sửa là chưa đủ. SuDM kiểm tra tối đa 64 KiB đầu mỗi phần đã lưu khi cùng nguồn và đường dẫn. Khi đổi máy chủ hoặc đường dẫn, SuDM đọc lại toàn bộ số byte đã lưu từ nguồn mới để so sánh. Bước này có thể dùng nhiều băng thông.
 - Khi kiểm tra không đạt, liên kết cũ và phần tải dở được giữ lại. Nếu chưa có dữ liệu, SuDM có thể nhận tệp mới từ đầu. Chức năng thay liên kết áp dụng cho tệp trực tiếp. Video do yt-dlp xử lý dùng cơ chế riêng của công cụ.
-- Với lượt từ trình duyệt, tiện ích 0.3.7 gửi thêm địa chỉ trang nguồn nếu biết. Địa chỉ trang này được bỏ phần truy vấn và phần sau dấu # trước khi lưu trong lịch sử. Một số trang vì thế có thể mở ở danh sách chung. URL tải vẫn được giữ nguyên để tải tiếp.
+- Với lượt từ trình duyệt, tiện ích 0.3.8 gửi thêm địa chỉ trang nguồn nếu biết. Địa chỉ trang này được bỏ phần truy vấn và phần sau dấu # trước khi lưu trong lịch sử. Một số trang vì thế có thể mở ở danh sách chung. URL tải vẫn được giữ nguyên để tải tiếp.
 
 **Khi mất kết nối.** SuDM giới hạn thời gian kết nối 12 giây và chờ mỗi lần đọc HTTP 30 giây. Luồng tải theo phần có thể thử lại nhanh hai lần khi gián đoạn. Với lỗi mạng tạm thời hoặc HTTP 408, 425, 429, 500, 502, 503, 504, lượt tải nhường chỗ trong hàng đợi và thử lại tối đa 6 lần sau 3, 6, 12, 24, 48 và 90 giây. Nếu máy chủ yêu cầu chờ lâu hơn, SuDM tôn trọng Retry-After dạng giây tới 300 giây, còn giá trị lớn hơn hoặc không đọc được sẽ dừng tự thử. Bấm **Tạm dừng** để ngừng chờ. Nguồn không hỗ trợ tải tiếp an toàn có thể cần tải lại từ đầu.
 
@@ -165,7 +165,7 @@ Mục **Nâng cao** cũng có tùy chọn giữ máy hoạt động khi tải, c
 
 ## Ghép nối Chrome, Edge hoặc Opera
 
-**Ứng dụng và tiện ích 0.3.7** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
+**Ứng dụng và tiện ích 0.3.8** đi kèm trong bản này. Nếu đang dùng bản cũ, thoát hẳn SuDM, mở bản mới và tải lại tiện ích trong trang quản lý, sau đó làm mới tab đang xem.
 
 SuDM chỉ cập nhật thư mục **extension** cạnh EXE đang chạy. Nếu có nhiều bản portable, mở **Tiện ích trình duyệt** trong app để xem và sao chép đúng đường dẫn. Nút **Tải lại** của trình duyệt đọc lại thư mục đã nạp. Nếu sai thư mục, tắt tiện ích cũ, nạp đúng thư mục rồi ghép nối lại.
 
@@ -181,7 +181,11 @@ SuDM chỉ cập nhật thư mục **extension** cạnh EXE đang chạy. Nếu 
 2. Nếu cùng liên kết đang báo lỗi ở 0 B trong SuDM, gỡ mục lỗi đó trước để tránh trùng. Bấm nút tải **trên trang**, rồi xác nhận trong SuDM. Dán URL vào ứng dụng hoặc dùng menu chuột phải không kích hoạt chế độ này.
 3. Giữ trình duyệt và SuDM mở. Trình duyệt dùng phiên hiện tại, gửi dữ liệu tệp qua kết nối đã ghép nối trên 127.0.0.1. SuDM không đọc hoặc lưu cookie. Bạn vẫn chọn được tên, thư mục và giới hạn tốc độ. Tệp dùng một luồng và tải lại từ đầu khi tiếp tục. Sau khi thoát ứng dụng hoặc trình duyệt, hãy bắt đầu lại từ trang nguồn.
 
-Chế độ này dành cho tệp HTTPS trực tiếp, cùng nguồn, không có chuỗi truy vấn và xác định được dung lượng. Trình duyệt giữ lượt tải gốc nếu liên kết không phù hợp, nếu lần kiểm tra gặp trang đăng nhập, nếu SuDM không nhận yêu cầu hoặc đã có lượt trùng. Khi cần tải trực tiếp bằng trình duyệt, giữ **Alt** khi bấm liên kết.
+Với lượt tải do trình duyệt khởi tạo, chế độ này dành cho tệp HTTPS trực tiếp, cùng nguồn, không có chuỗi truy vấn và xác định được dung lượng. Trình duyệt giữ lượt tải gốc nếu liên kết không phù hợp, nếu lần kiểm tra gặp trang đăng nhập, nếu SuDM không nhận yêu cầu hoặc đã có lượt trùng. Khi cần tải trực tiếp bằng trình duyệt, giữ **Alt** khi bấm liên kết.
+
+Trên **www.tiktok.com**, mở riêng video và bật **Tải tệp cần đăng nhập**. Rê chuột lên video rồi bấm nút ở góc trên trái, hoặc bấm nút tải cạnh **một video MP4** trong danh sách. Với nguồn phát được hỗ trợ, tab TikTok kiểm tra dung lượng rồi chuyển dữ liệu sau khi bạn xác nhận trong SuDM. Giữ nguyên tab đến khi tải xong. Nếu gặp lỗi 403 trước đó, phát lại và quét lại để tạo lượt mới. Tải theo nhóm và chọn chất lượng vẫn dùng cách tải thông thường.
+
+Tiện ích hiện mô tả bài đăng khi ghép được với nguồn video. Rê chuột lên tiêu đề để đọc đầy đủ. Video tải trước chưa xác định được tên sẽ có số thứ tự và dung lượng nếu biết.
 
 ### Chọn chất lượng video và tải riêng âm thanh
 

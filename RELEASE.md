@@ -1,29 +1,22 @@
-SuDM 0.3.7 hỗ trợ tiếng Việt và tiếng Anh, thao tác nhóm, kiểm tra SHA-256 và khôi phục hàng đợi.
+SuDM 0.3.8 sửa nút tải nổi trên TikTok, hiển thị tên video và hỗ trợ tải từng video qua tab để xử lý lỗi HTTP 403.
 
-## Điểm mới
+## Tải video TikTok
 
-- Đổi ngôn ngữ bằng nút **VI / EN** cạnh ô tìm kiếm. Mở tiện ích đã ghép nối để đồng bộ ngôn ngữ với SuDM.
+- Rê chuột lên video để thấy nút tải ở góc trên trái, kể cả khi lớp điều khiển của TikTok che trình phát.
+- Danh sách nguồn hiển thị tiêu đề khi ghép được video với bài đăng. Rê chuột lên tiêu đề để đọc đầy đủ. Các nguồn chưa rõ tên vẫn có số thứ tự và dung lượng nếu biết.
+- Nếu gặp lỗi 403, bật **Tải tệp cần đăng nhập** trên www.tiktok.com, phát lại video và bấm nút tải nổi hoặc nút tải cạnh một nguồn MP4 được hỗ trợ. Xác nhận trong SuDM và giữ tab mở đến khi hoàn tất. Cookie và chuỗi truy vấn có chữ ký của lượt tải này ở lại trong trình duyệt.
+- Tải theo nhóm và chọn chất lượng vẫn dùng cách tải thông thường. Liên kết hết hạn hoặc video bị giới hạn truy cập vẫn có thể gặp lỗi.
 
-- Chọn nhiều lượt theo bộ lọc để tạm dừng, tiếp tục, đổi ưu tiên hoặc gỡ. Gỡ nhóm giữ nguyên tệp đã tải xong.
-- Mở chi tiết tệp hoàn tất để tính và đối chiếu SHA-256. Xem dung lượng còn trống khi chọn thư mục lưu.
-- SuDM sao lưu hàng đợi sau khi lưu. Khi khôi phục, hãy kiểm tra các lượt tạm dừng và ghép nối lại tiện ích.
-- Dòng tải hiện thời gian chờ thử lại và nút thay liên kết khi máy chủ báo lỗi truy cập. Cửa sổ hẹp ưu tiên tên tệp. Các nút có viền khi dùng bàn phím.
+## Cập nhật trên Windows x64
 
-## Sửa lỗi
+Dùng **Cập nhật và mở lại** trong SuDM. Nếu cài thủ công, thoát hẳn ứng dụng, giải nén toàn bộ **SuDM-Windows-x64.zip** và mở **SuDM.exe**. Giữ **bin** và **extension** bên cạnh EXE.
 
-- Không ghép các phần HTTP khi thiếu thông tin xác minh. Từ chối phản hồi sai phạm vi. Tiện ích xử lý đúng tệp một byte.
-- Giữ trạng thái hàng đợi, thứ tự lịch sử và mã ghép nối khi lưu thất bại. Sửa tên tệp dài, tên dành riêng của Windows và đường dẫn dài khi lưu tệp trùng tên.
-
-## Dùng bản portable trên Windows x64
-
-Thoát hẳn SuDM, giải nén toàn bộ **SuDM-Windows-x64.zip** vào thư mục riêng rồi mở **SuDM.exe**. Giữ **bin** và **extension** bên cạnh EXE. Nạp tiện ích 0.3.7 từ thư mục **extension** đi kèm và làm mới các tab đang mở. Các bản portable dùng chung dữ liệu của tài khoản Windows.
+Tải lại tiện ích từ thư mục **extension** của bản 0.3.8, sau đó làm mới các tab TikTok đang mở.
 
 ## English
 
-SuDM 0.3.7 adds English and Vietnamese, batch actions, SHA-256 verification and queue recovery.
+SuDM 0.3.8 restores the floating download button on TikTok and shows video captions when a source can be matched to a post.
 
-- Select **EN** beside Search. SuDM remembers your selection. Open the paired browser extension to sync the language.
-- Select multiple downloads to pause, resume, change priority or remove them. Completed files stay on disk.
-- Verify a finished file against its publisher's SHA-256. Check free space when choosing a folder.
-- SuDM backs up the queue, shows retry countdowns and resumes eligible downloads when Windows reports a connection. Pair the extension again after restoring a damaged queue.
-- This version also improves range checks, handling of long paths and recovery after failed saves.
+For HTTP 403 errors, enable **Downloads requiring sign-in** on www.tiktok.com, replay the video and click the floating button or the download button beside one supported MP4 source. Confirm in SuDM and keep the tab open. Cookies and signed query parameters stay in the browser for this transfer. Batch downloads and quality selection still use the standard download path.
+
+After updating, reload the bundled 0.3.8 extension and refresh open TikTok tabs.

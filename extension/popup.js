@@ -249,10 +249,11 @@ function render() {
     const number = (counts.get(entry.kind) || 0) + 1;
     counts.set(entry.kind, number);
     text.append(mediaTitle(mediaLabel(entry, number)));
-    text.title = entry.name;
+    if (entry.caption) text.className = "caption";
+    text.title = entry.caption || entry.name;
     const size = entry.mode === "direct" && entry.size > 0 ? mediaSize(entry.size) : "";
     meta.textContent = [entry.playing && sudmText("Đang phát", "Playing"), entry.group && entry.variants > 1 && sudmText("Nhóm ", "Group ") + entry.group,
-      ...(entry.details || []), size, siteHost(entry.url)].filter(Boolean).join(" · ");
+      size, ...(entry.details || []), tiktokMedia(webUrl(entry.url)) ? "TikTok" : siteHost(entry.url)].filter(Boolean).join(" · ");
     text.append(meta);
     label.append(box, symbol, text);
     const b = document.createElement("button");
@@ -331,7 +332,17 @@ async function scan() {
     if (!previous || (e.playing && !previous.playing)) sources.set(e.url, e);
   }
   for (const e of Array.isArray(network) ? network : []) {
-    if (webUrl(e.url)) sources.set(e.url, { ...sources.get(e.url), ...e });
+    const u = webUrl(e.url);
+    if (!u || tiktokTestClip(u)) continue;
+    const merged = { ...sources.get(e.url), ...e };
+    if (!merged.caption && e.kind === "Video" && tiktokMedia(u)) {
+      const player = [...sources.values()].find((v) => v.paths?.includes(u.pathname));
+      if (player) {
+        merged.caption = player.caption;
+        merged.group = player.group;
+      }
+    }
+    sources.set(e.url, merged);
   }
   entries = [...sources.values()];
   for (const url of selected) if (!sources.has(url)) selected.delete(url);

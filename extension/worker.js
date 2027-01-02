@@ -49,7 +49,7 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   const filename = dispositionFilename(header("content-disposition"));
   const kind = classify(d.url, mime) ||
     (filename && classify("https://file.invalid/" + encodeURIComponent(filename)));
-  if (!kind) return;
+  if (!kind || (kind === "Video" && tiktokTestClip(webUrl(d.url)))) return;
   const size = Number(d.statusCode === 206 ? header("content-range").split("/")[1] : header("content-length")) || 0;
   if (kind === "Ảnh" && size < 30000) return;
   const entry = item(d.url, kind, size, filename, mime);
@@ -199,20 +199,47 @@ async function browserFile(url, probe, signal) {
   const valid = response.body && !response.redirected && !/html|mpegurl|dash\+xml|json/i.test(type)
     && (!encoding || encoding === "identity") && Number.isSafeInteger(size) && size > 0;
   if (probe || !valid) await response.body?.cancel();
-  return valid ? { size, body: response.body } : null;
+  return valid ? { size, reader: probe ? undefined : response.body.getReader() } : null;
 }
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function relayFile(url, size, token, session) {
+// Request one chunk at a time, so a slow desktop never buffers a complete video in the extension.
+async function tabFile(tab, url, probe, signal) {
+  const port = chrome.tabs.connect(tab.id, { name: "sudm-tiktok", frameId: 0 });
+  let pendingRead, closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    pendingRead?.reject(Error());
+    port.disconnect();
+  }
+  signal.addEventListener("abort", close, { once: true });
+  port.onDisconnect.addListener(close);
+  port.onMessage.addListener((msg) => pendingRead.resolve(msg));
+  function request(msg) {
+    if (closed) throw Error();
+    pendingRead = Promise.withResolvers();
+    port.postMessage(msg);
+    return pendingRead.promise;
+  }
+  const { size } = await request({ url, probe, path: new URL(tab.url).pathname });
+  if (probe) close();
+  async function read() {
+    const { done, bytes } = await request({});
+    return done ? { done } : { value: Uint8Array.fromBase64(bytes) };
+  }
+  return { size, reader: { read } };
+}
+async function relayFile(url, size, token, session, tab) {
   const headers = { "X-SuDM-Token": token, "X-SuDM-Session": session };
   const local = (action, body) => fetch(base + "/browser/" + action, {
     method: "POST", headers, body, redirect: "error", credentials: "omit", cache: "no-store",
     signal: AbortSignal.timeout(5000),
   });
-  const origin = new URL(url).origin;
+  const origin = new URL(tab?.url || url).origin;
   const check = async () => {
     const prefs = await chrome.storage.local.get(["token", "sessionOrigins", "excludedSites"]);
     if (prefs.token !== token || !prefs.sessionOrigins?.includes(origin)
-      || prefs.excludedSites?.includes(siteHost(url))) throw Error();
+      || prefs.excludedSites?.includes(siteHost(url)) || prefs.excludedSites?.includes(siteHost(origin))) throw Error();
   };
   // Recheck the pairing and per-site opt-in while waiting for a queue slot.
   // A resumed job gets a fresh attempt ID and restarts at byte zero.
@@ -224,14 +251,14 @@ async function relayFile(url, size, token, session) {
       const attempt = await status.text();
       if (attempt !== headers["X-SuDM-Attempt"]) {
         headers["X-SuDM-Attempt"] = attempt;
-        await uploadFile(url, size, local, headers, check);
+        await uploadFile(url, size, local, headers, check, tab);
         idle = 0;
       }
     } else if (status.status !== 202) return;
     await delay(++idle < 20 ? 750 : 5000);
   }
 }
-async function uploadFile(url, size, local, headers, check) {
+async function uploadFile(url, size, local, headers, check, tab) {
   const abort = new AbortController();
   let offset = 0;
   let timer;
@@ -239,7 +266,7 @@ async function uploadFile(url, size, local, headers, check) {
   try {
     let checked = Date.now();
     timer = timeout();
-    const file = await browserFile(url, false, abort.signal);
+    const file = tab ? await tabFile(tab, url, false, abort.signal) : await browserFile(url, false, abort.signal);
     clearTimeout(timer);
     if (file?.size !== size) throw Error();
     const sendChunk = async (action, bytes) => {
@@ -255,7 +282,7 @@ async function uploadFile(url, size, local, headers, check) {
         await delay(100);
       }
     };
-    const reader = file.body.getReader();
+    const reader = file.reader;
     for (;;) {
       timer = timeout();
       const { done, value } = await reader.read();
@@ -278,24 +305,27 @@ async function uploadFile(url, size, local, headers, check) {
     abort.abort();
   }
 }
-async function sessionDownload(entry, download, token) {
+async function sessionDownload(entry, download, token, tab) {
   const url = webUrl(entry.url);
-  if (entry.mode !== "direct" || url.protocol !== "https:" || url.search ||
-    webUrl(download.url)?.origin !== url.origin) return false;
+  if (entry.mode !== "direct" || url.protocol !== "https:") return false;
+  if (tab) {
+    if (!tiktokMedia(url) || tab.incognito || webUrl(tab.url)?.origin !== "https://www.tiktok.com") return false;
+  } else if (url.search || webUrl(download.url)?.origin !== url.origin) return false;
   const signal = AbortSignal.timeout(4500);
-  const probe = await browserFile(url.href, true, signal);
+  const probe = tab ? await tabFile(tab, url.href, true, signal) : await browserFile(url.href, true, signal);
   if (!probe || (download.totalBytes > 0 && probe.size !== download.totalBytes)) return false;
+  const filename = entry.filename || (tab ? leaf((entry.caption || "TikTok").replace(/[\\/:*?"<>|]/g, " ") + ".mp4") : entry.name);
   const response = await fetch(base + "/browser/prompt", {
     method: "POST", redirect: "error", credentials: "omit", cache: "no-store", signal,
     headers: { "X-SuDM-Token": token, "X-SuDM-Version": chrome.runtime.getManifest().version,
       "Content-Type": "application/json" },
-    body: JSON.stringify({ url: url.href, source_page: sourcePage(download.referrer),
-      mode: "direct", filename: entry.filename || entry.name, mime: entry.mime, size: probe.size }),
+    body: JSON.stringify({ url: tab ? url.origin + url.pathname : url.href, source_page: sourcePage(download.referrer),
+      mode: "direct", filename, mime: entry.mime, size: probe.size }),
   });
   if (response.status !== 202) return false;
   const session = await response.text();
   if (!/^[a-f0-9]{32}$/.test(session)) return false;
-  relayFile(url.href, probe.size, token, session).catch(() => {});
+  relayFile(url.href, probe.size, token, session, tab).catch(() => {});
   return true;
 }
 async function takeOver(download) {
@@ -370,15 +400,18 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       .then(respond, () => respond(false));
     return true;
   }
+  // When the extension popup is itself hosted in a tab, it still targets the scanned page.
+  const sourceTab = sender.url === "chrome-extension://" + chrome.runtime.id + "/popup.html" ? undefined : sender.tab;
+  const tabId = sourceTab?.id ?? msg.tabId;
   if (msg.action === "list") {
-    list(sender.tab?.id ?? msg.tabId).then(respond);
+    list(tabId).then(respond);
     return true;
   }
   if (["send", "check", "formats"].includes(msg.action)) {
     (async () => {
       if (msg.action === "check") return send(null, msg.token);
-      const { excludedSites } = await chrome.storage.local.get("excludedSites");
-      if (await excludedTab(sender.tab?.id ?? msg.tabId, excludedSites)) {
+      const { excludedSites, sessionOrigins, token } = await chrome.storage.local.get(["excludedSites", "sessionOrigins", "token"]);
+      if (await excludedTab(tabId, excludedSites)) {
         return { ok: false, message: sudmText("SuDM đang tắt trên trang này", "SuDM is turned off for this site") };
       }
       const entries = msg.entries || [msg.entry];
@@ -386,14 +419,27 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         return { ok: false, message: sudmText("Chọn một nguồn video hoặc âm thanh", "Select a video or audio source") };
       }
       if (!Array.isArray(entries) || (entries.length === 1 && !entries[0])) return { ok: false, message: sudmText("Thiếu nguồn tải", "Missing download source") };
-      const cache = sender.tab ? await list(sender.tab.id) : [];
+      const cache = sourceTab ? await list(tabId) : [];
       const items = entries.map((entry) => {
         const cached = entry?.mode === "direct" && cache.find((e) => e.url === entry.url);
         return cached ? { ...entry, filename: entry.filename || cached.filename,
           mime: entry.mime || cached.mime, size: entry.size || cached.size } : entry;
       });
-      return send(items.length === 1 ? items[0] : items, msg.token, sender.tab ? undefined : msg.tabId,
-        msg.action === "formats", sender.tab?.url || msg.sourcePage);
+      const page = sourceTab?.url || msg.sourcePage;
+      const origin = webUrl(page)?.origin;
+      const video = items[0];
+      if (msg.action === "send" && items.length === 1 && video?.kind === "Video" && video.mode === "direct" &&
+        tiktokMedia(webUrl(video.url)) && origin === "https://www.tiktok.com" && sessionOrigins?.includes(origin) && token) {
+        const tab = await chrome.tabs.get(tabId);
+        if (sourcePage(tab.url) === sourcePage(page) && !excludedSites?.includes(siteHost(video.url)) &&
+          await sessionDownload(video, {referrer:page, totalBytes:video.size}, token, tab).catch(() => false)) {
+          return {ok:true};
+        }
+        return {ok:false, message:sudmText("Không chuyển được video. Giữ tab TikTok mở, phát lại và quét lại.",
+          "Cannot transfer video. Keep TikTok open, play again and rescan.")};
+      }
+      return send(items.length === 1 ? items[0] : items, msg.token, sourceTab ? undefined : msg.tabId,
+        msg.action === "formats", page);
     })().then(respond, () => respond({ ok: false, message: sudmText("Không đọc được danh sách nguồn", "Could not read the source list") }));
     return true;
   }
